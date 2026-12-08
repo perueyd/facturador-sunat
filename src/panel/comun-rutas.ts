@@ -20,7 +20,9 @@ export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 export function csvParaExcel(lineas: unknown[][]): string {
   const celda = (v: unknown) => {
     const t = String(v ?? '');
-    const seguro = /^[=+\-@\t\r]/.test(t) ? `'${t}` : t;
+    // Un número negativo (-84.75) no es fórmula: con el apóstrofo Excel lo tomaba como texto y el
+    // contador no podía sumar las notas de crédito.
+    const seguro = /^[=+\-@\t\r]/.test(t) && !/^-\d+(\.\d+)?$/.test(t) ? `'${t}` : t;
     return /[;"\n]/.test(seguro) ? `"${seguro.replaceAll('"', '""')}"` : seguro;
   };
   return '\uFEFF' + lineas.map((l) => l.map(celda).join(';')).join('\r\n') + '\r\n';

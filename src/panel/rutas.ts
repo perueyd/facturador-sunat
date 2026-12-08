@@ -177,7 +177,7 @@ export function registrarPanel(app: Hono<any>, d: DependenciasPanel): void {
   app.post('/panel/api/instalacion', async (c) => {
     const ip = d.ipCliente(c);
     if (d.fallos.excedido(ip)) return frenado(c);
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const ruc = typeof b.ruc === 'string' ? b.ruc.trim() : '';
     const empresa = (await d.db.query(`SELECT id FROM empresas WHERE ruc = $1`, [ruc])).rows[0];
     if (!(await pruebaDeDueno(b.clave, empresa?.id))) return claveIncorrecta(c, ip);
@@ -212,7 +212,7 @@ export function registrarPanel(app: Hono<any>, d: DependenciasPanel): void {
   app.post('/panel/api/instalacion/activar', async (c) => {
     const ip = d.ipCliente(c);
     if (d.fallos.excedido(ip)) return frenado(c);
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const id = typeof b.usuarioId === 'string' ? b.usuarioId : '';
     const unico = await d.db.query(`SELECT u.id, u.totp_activo, ue.empresa_id FROM usuarios u LEFT JOIN usuario_empresa ue ON ue.usuario_id = u.id`);
     const fila = unico.rows.length === 1 && unico.rows[0].id === id ? unico.rows[0] : undefined;
@@ -264,7 +264,7 @@ export function registrarPanel(app: Hono<any>, d: DependenciasPanel): void {
     // Cada pedido cuenta (exista o no el correo): frena a quien quiera llenar buzones ajenos.
     if (d.fallos.excedido(ip) || !d.fallos.contar(ip)) return frenado(c);
     if (!d.correo) return d.error(c, 409, 'SIN_CORREO', 'El envío de correos no está configurado. Usa la clave de recuperación de Render.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const enlace = await crearEnlaceRecuperacion(d.db, { email: typeof b.email === 'string' ? b.email.slice(0, 200) : '', ip });
     if (enlace) {
       // El token va después de "#": el navegador no lo manda a ningún servidor ni queda en registros.
@@ -281,7 +281,7 @@ export function registrarPanel(app: Hono<any>, d: DependenciasPanel): void {
   app.post('/panel/api/recuperar/correo/cambiar', async (c) => {
     const ip = d.ipCliente(c);
     if (d.fallos.excedido(ip)) return frenado(c);
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const r = await recuperarConEnlace(d.db, { token: crudo(b.token, 100), contrasena: crudo(b.contrasena, 200), codigo: crudo(b.codigo, 20).trim(), llaveMaestra: d.llaveMaestra });
     if (r.ok) {
       avisarCambioDeAcceso(r.email, 'con el enlace del correo', ip);
@@ -295,7 +295,7 @@ export function registrarPanel(app: Hono<any>, d: DependenciasPanel): void {
   app.post('/panel/api/recuperar', async (c) => {
     const ip = d.ipCliente(c);
     if (d.fallos.excedido(ip)) return frenado(c);
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const u = await usuarioActivoPorCorreo(b.email);
     if (!pruebaParaRecuperar(b.clave)) return recuperacionIncorrecta(c, ip);
     if (!u) return d.error(c, 404, 'NO_ENCONTRADO', 'No hay un usuario activo con ese correo.');
@@ -316,7 +316,7 @@ export function registrarPanel(app: Hono<any>, d: DependenciasPanel): void {
   app.post('/panel/api/recuperar/activar', async (c) => {
     const ip = d.ipCliente(c);
     if (d.fallos.excedido(ip)) return frenado(c);
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const u = await usuarioActivoPorCorreo(b.email);
     if (!pruebaParaRecuperar(b.clave)) return recuperacionIncorrecta(c, ip);
     // Solo se activa un segundo paso recién restablecido (inactivo): no sirve para cambiar uno vigente.
@@ -327,7 +327,7 @@ export function registrarPanel(app: Hono<any>, d: DependenciasPanel): void {
   app.post('/panel/api/entrar', async (c) => {
     const ip = d.ipCliente(c);
     if (d.fallos.excedido(ip)) return frenado(c);
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const r = await entrar(d.db, {
       email: crudo(b.email, 200), contrasena: crudo(b.contrasena, 200), codigo: crudo(b.codigo, 20).trim(),
       llaveMaestra: d.llaveMaestra, ip, recordar: b.recordar === true, aparato: c.req.header('user-agent') ?? '',
@@ -372,7 +372,7 @@ export function registrarPanel(app: Hono<any>, d: DependenciasPanel): void {
     if (s instanceof Response) return s;
     const ip = d.ipCliente(c);
     if (d.fallos.excedido(ip)) return frenado(c);
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const codigos = await regenerarCodigosRespaldo(d.db, { usuarioId: s.usuarioId, codigo: typeof b.codigo === 'string' ? b.codigo.slice(0, 20).trim() : '', llaveMaestra: d.llaveMaestra });
     if (codigos) return c.json({ codigosRespaldo: codigos });
     return d.fallos.contar(ip) ? d.error(c, 422, 'CODIGO_INCORRECTO', 'El código no es correcto o ya se usó. Espera el siguiente.') : frenado(c);
@@ -393,7 +393,7 @@ export function registrarPanel(app: Hono<any>, d: DependenciasPanel): void {
     const s = await conEmpresa(c);
     if (s instanceof Response) return s;
     if (s.empresa.rol !== 'DUENO') return d.error(c, 403, 'SIN_PERMISO', 'Solo el dueño conecta otros sistemas.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     try {
       const r = await crearConexion(d.db, { empresaId: s.empresa.id, nombre: texto(b.nombre, 200), usuarioId: s.usuarioId });
       return c.json({ ...r, direccion: `${origenPropio(c)}/v1/comprobantes` }, 201);
@@ -487,7 +487,7 @@ export function registrarPanel(app: Hono<any>, d: DependenciasPanel): void {
   app.post('/panel/api/empresa', async (c) => {
     const s = await conSesion(c);
     if (s instanceof Response) return s;
-    const b = (await c.req.json().catch(() => ({}))) as { empresaId?: unknown };
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as { empresaId?: unknown };
     if (typeof b.empresaId !== 'string' || !(await elegirEmpresa(d.db, s, b.empresaId))) {
       return d.error(c, 404, 'NO_ENCONTRADO', 'Empresa no encontrada.');
     }
@@ -501,6 +501,12 @@ export function registrarPanel(app: Hono<any>, d: DependenciasPanel): void {
     const b = (await c.req.json().catch(() => undefined)) as Record<string, unknown> | undefined;
     if (!b || typeof b.pedido !== 'string' || !PEDIDO_PANEL.test(b.pedido)) {
       return d.error(c, 422, 'DATOS_INVALIDOS', 'Falta el número interno del formulario. Recarga la página.');
+    }
+    // Aquí solo boletas y facturas. Las notas tienen sus rutas (devolución, nota de débito) con su
+    // permiso propio: antes un VENDEDOR emitía una nota de crédito por esta puerta, saltándose el
+    // rol y el módulo «notas».
+    if (!['BOLETA', 'FACTURA'].includes(String(b.tipo ?? '').toUpperCase())) {
+      return d.error(c, 422, 'DATOS_INVALIDOS', 'Desde aquí se emiten boletas y facturas. Para una nota usa «Devolver» o «Cobrar algo más» en el comprobante.');
     }
     const canalId = await canalManual(s.empresa.id, b.canal);
     if (!canalId) return d.error(c, 422, 'DATOS_INVALIDOS', 'Elige por dónde fue la venta (WhatsApp, Instagram o Presencial).');
@@ -577,7 +583,7 @@ export function registrarPanel(app: Hono<any>, d: DependenciasPanel): void {
     const s = await conEmpresa(c);
     if (s instanceof Response) return s;
     if (!ROLES_COMPRAS.includes(s.empresa.rol)) return d.error(c, 403, 'SIN_PERMISO', 'Solo el dueño, un administrador o el contador marcan la declaración.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const periodo = texto(b.periodo, 7);
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(periodo) || typeof b.declarado !== 'boolean') return d.error(c, 422, 'DATOS_INVALIDOS', 'Indica el mes (AAAA-MM) y si ya se declaró.');
     if (b.declarado) {
@@ -627,7 +633,7 @@ export function registrarPanel(app: Hono<any>, d: DependenciasPanel): void {
     if (s instanceof Response) return s;
     const ip = d.ipCliente(c);
     if (d.fallos.excedido(ip)) return frenado(c);
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const r = await cambiarContrasena(d.db, {
       usuarioId: s.usuarioId, sesionId: s.sesionId, actual: texto(b.actual, 200), nueva: typeof b.nueva === 'string' ? b.nueva.slice(0, 200) : '',
       codigo: texto(b.codigo, 6), llaveMaestra: d.llaveMaestra,
@@ -645,7 +651,7 @@ export function registrarPanel(app: Hono<any>, d: DependenciasPanel): void {
     const s = await conEmpresa(c);
     if (s instanceof Response) return s;
     if (!ROLES_CORRIGEN.includes(s.empresa.rol)) return d.error(c, 403, 'SIN_PERMISO', 'Solo el dueño o un administrador cambia el logo.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const base64 = typeof b.imagen === 'string' ? b.imagen.replace(/^data:image\/(png|jpeg);base64,/, '') : '';
     if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return d.error(c, 422, 'DATOS_INVALIDOS', 'Imagen inválida.');
     try {
@@ -670,7 +676,7 @@ export function registrarPanel(app: Hono<any>, d: DependenciasPanel): void {
     if (s instanceof Response) return s;
     const comoAliado = !s.adminPlataforma && Boolean(await aliadoActivo(d.db, s.usuarioId));
     if (!s.adminPlataforma && !comoAliado) return d.error(c, 403, 'SIN_PERMISO', 'Solo el administrador de la plataforma o un aliado da de alta empresas.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const ruc = texto(b.ruc, 11);
     if ((await d.db.query(`SELECT 1 FROM empresas WHERE ruc = $1`, [ruc])).rowCount) {
       return d.error(c, 409, 'YA_EXISTE', 'Esa empresa ya existe: pide al dueño que te dé acceso.');
@@ -708,7 +714,7 @@ export function registrarPanel(app: Hono<any>, d: DependenciasPanel): void {
     if (s.empresa.rol !== 'DUENO') return d.error(c, 403, 'SIN_PERMISO', 'Solo el dueño de la empresa carga el certificado digital.');
     const ip = d.ipCliente(c);
     if (d.fallos.excedido(ip)) return frenado(c);
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const base64 = typeof b.pfx === 'string' ? b.pfx.replace(/^data:[^;]*;base64,/, '') : '';
     if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64) || base64.length > 60_000) return d.error(c, 422, 'DATOS_INVALIDOS', 'Elige el archivo .pfx o .p12 del certificado.');
     try {
@@ -745,7 +751,7 @@ export function registrarPanel(app: Hono<any>, d: DependenciasPanel): void {
     if (s instanceof Response) return s;
     if (s.empresa.rol !== 'DUENO') return d.error(c, 403, 'SIN_PERMISO', 'Solo el dueño pone las comisiones.');
     const id = c.req.param('id');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const p = texto(b.porcentaje, 6).replace(',', '.');
     if (p && (!/^\d{1,3}(\.\d{1,2})?$/.test(p) || Number(p) > 100)) return d.error(c, 422, 'DATOS_INVALIDOS', 'La comisión es un porcentaje de 0 a 100, por ejemplo 5 o 2.5.');
     const r = UUID.test(id) ? await d.db.query(
@@ -765,7 +771,7 @@ export function registrarPanel(app: Hono<any>, d: DependenciasPanel): void {
     const s = await conEmpresa(c);
     if (s instanceof Response) return s;
     if (s.empresa.rol !== 'DUENO') return d.error(c, 403, 'SIN_PERMISO', 'Solo el dueño da acceso a otras personas.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const rol = texto(b.rol, 20).toUpperCase() as Rol;
     if (!ROLES.includes(rol) || rol === 'DUENO') return d.error(c, 422, 'DATOS_INVALIDOS', 'Rol: ADMIN, VENDEDOR, CONTADOR o SOLO_LECTURA.');
     const plan = await suscripcionDe(d.db, s.empresa.id);
@@ -813,7 +819,7 @@ export function registrarPanel(app: Hono<any>, d: DependenciasPanel): void {
   app.post('/panel/api/invitacion', async (c) => {
     const ip = d.ipCliente(c);
     if (d.fallos.excedido(ip)) return frenado(c);
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     try {
       const r = await aceptarInvitacion(d.db, { token: texto(b.token, 100), contrasena: typeof b.contrasena === 'string' ? b.contrasena.slice(0, 200) : '', llaveMaestra: d.llaveMaestra });
       if (!r) return d.fallos.contar(ip) ? d.error(c, 404, 'ENLACE_VENCIDO', 'El enlace venció o ya se usó. Pide uno nuevo a quien te invitó.') : frenado(c);
@@ -828,7 +834,7 @@ export function registrarPanel(app: Hono<any>, d: DependenciasPanel): void {
   app.post('/panel/api/invitacion/activar', async (c) => {
     const ip = d.ipCliente(c);
     if (d.fallos.excedido(ip)) return frenado(c);
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const r = await activarInvitacion(d.db, { token: texto(b.token, 100), codigo: texto(b.codigo, 6).trim(), llaveMaestra: d.llaveMaestra });
     if (r === 'ENLACE') return d.fallos.contar(ip) ? d.error(c, 404, 'ENLACE_VENCIDO', 'El enlace venció o ya se usó. Pide uno nuevo a quien te invitó.') : frenado(c);
     if (r === 'CODIGO') return d.fallos.contar(ip) ? d.error(c, 422, 'CODIGO_INCORRECTO', 'Ese código no coincide. Revisa que la hora del celular esté en automático.') : frenado(c);
@@ -870,7 +876,7 @@ export function registrarPanel(app: Hono<any>, d: DependenciasPanel): void {
     const s = await conEmpresa(c);
     if (s instanceof Response) return s;
     if (s.empresa.rol !== 'DUENO') return d.error(c, 403, 'SIN_PERMISO', 'Solo el dueño guarda el usuario SOL.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const clave = typeof b.clave === 'string' ? b.clave : '';
     if (clave.length < 8 || clave.length > 12) return d.error(c, 422, 'DATOS_INVALIDOS', 'La clave SOL tiene entre 8 y 12 caracteres.');
     try {

@@ -14,7 +14,7 @@ export function registrarAntiguos(app: Hono<any>, { d, conEmpresa, sinModulo, te
     const s = await conEmpresa(c);
     if (s instanceof Response) return s;
     if (s.empresa.rol !== 'DUENO') return d.error(c, 403, 'SIN_PERMISO', 'Solo el dueño prende o apaga los comprobantes antiguos.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     if (typeof b.activo !== 'boolean') return d.error(c, 422, 'DATOS_INVALIDOS', 'Indica si se activa o no.');
     // Apagar solo la oculta: lo ya subido se conserva y vuelve a verse al prenderla.
     await d.db.query(
@@ -48,7 +48,7 @@ export function registrarAntiguos(app: Hono<any>, { d, conEmpresa, sinModulo, te
     if (s instanceof Response) return s;
     if (!s.empresa.modulos.includes('antiguos')) return sinModulo(c, 'antiguos');
     if (!ROLES_CORRIGEN.includes(s.empresa.rol)) return d.error(c, 403, 'SIN_PERMISO', 'Solo el dueño o un administrador sube comprobantes antiguos.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const base64 = typeof b.archivo === 'string' ? b.archivo.replace(/^data:[\w./+-]*;base64,/, '') : '';
     if (!base64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return d.error(c, 422, 'DATOS_INVALIDOS', 'Archivo inválido.');
     try {

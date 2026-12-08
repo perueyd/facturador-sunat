@@ -109,19 +109,22 @@ export async function registrarPago(
   const hoy = d.hoy ?? ahoraLima().fecha;
   if (!['MENSUAL', 'ANUAL'].includes(d.periodo)) throw new ErrorSuscripcion('Elige mensual o anual.');
   if (!d.medio.trim()) throw new ErrorSuscripcion('Indica cómo pagó (Yape, transferencia…).');
-  const actual = (await db.query(`SELECT plan_codigo, vence_en::text AS vence_en FROM suscripciones WHERE empresa_id = $1`, [d.empresaId])).rows[0];
+  if (d.monto !== undefined && !/^\d{1,8}(\.\d{1,2})?$/.test(d.monto)) throw new ErrorSuscripcion('El monto debe ser como 39.00.');
+  // Todo dentro de una transacción con la suscripción BLOQUEADA: dos pagos a la vez (un doble
+  // clic) leían el mismo vencimiento, se guardaban los dos con su comisión y el plan se
+  // extendía una sola vez.
+  return enTransaccion(db, async (tx) => {
+  const actual = (await tx.query(`SELECT plan_codigo, vence_en::text AS vence_en FROM suscripciones WHERE empresa_id = $1 FOR UPDATE`, [d.empresaId])).rows[0];
   if (!actual) throw new ErrorSuscripcion('Esta empresa no tiene plan (es propia).');
-  const plan = (await db.query(`SELECT codigo, precio_mensual::text, precio_anual::text FROM planes WHERE codigo = $1 AND activo`, [d.plan ?? actual.plan_codigo])).rows[0];
+  const plan = (await tx.query(`SELECT codigo, precio_mensual::text, precio_anual::text FROM planes WHERE codigo = $1 AND activo`, [d.plan ?? actual.plan_codigo])).rows[0];
   if (!plan) throw new ErrorSuscripcion('Ese plan no existe o ya no se ofrece.');
   const precio = d.periodo === 'ANUAL' ? plan.precio_anual : plan.precio_mensual;
-  if (d.monto !== undefined && !/^\d{1,8}(\.\d{1,2})?$/.test(d.monto)) throw new ErrorSuscripcion('El monto debe ser como 39.00.');
   const monto = dec(d.monto ?? precio).toFixed(2);
-  const fechas = (await db.query(
+  const fechas = (await tx.query(
     `SELECT greatest($1::date, $2::date)::text AS desde, (greatest($1::date, $2::date) + ($3 = 'ANUAL')::int * interval '1 year' + ($3 = 'MENSUAL')::int * interval '1 month')::date::text AS hasta`,
     [actual.vence_en, hoy, d.periodo],
   )).rows[0];
   // El pago, la extensión del plan, la comisión del aliado y la auditoría van juntos.
-  return enTransaccion(db, async (tx) => {
     const comision = await comisionDelPago(tx, d.empresaId, monto);
     await tx.query(
       `INSERT INTO pagos_suscripcion (empresa_id, plan_codigo, periodo, monto, medio, referencia, desde, hasta, registrado_por, aliado_id, comision_porcentaje, comision_monto)

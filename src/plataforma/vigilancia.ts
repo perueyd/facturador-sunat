@@ -117,7 +117,10 @@ export async function vigilarPlataforma(db: Db, enviar: EnviarCorreo | undefined
     for (const p of nuevos) await db.query(`DELETE FROM avisos_plataforma WHERE tipo = $1 AND clave = $2`, [p.tipo, p.clave]);
     throw e;
   }
-  await db.query(`UPDATE errores_plataforma SET avisado_en = now() WHERE avisado_en IS NULL`);
+  // Solo hasta el último error que entró en el aviso: uno que llegó mientras se enviaba el correo
+  // queda para el siguiente (antes se marcaba como avisado sin que nadie lo hubiera visto).
+  const hasta = problemas.find((p) => p.tipo === 'ERRORES')?.clave;
+  if (hasta) await db.query(`UPDATE errores_plataforma SET avisado_en = now() WHERE avisado_en IS NULL AND id <= $1`, [hasta]);
   return 1;
 }
 
