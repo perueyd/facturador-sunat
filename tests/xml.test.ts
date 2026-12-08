@@ -4,7 +4,7 @@ import { prepararComprobante, type SolicitudComprobante } from '../src/comproban
 import { CondicionResumen } from '../src/catalogos.js';
 import { generarXmlComprobante } from '../src/xml/comprobante.js';
 import { nombreArchivoComprobante } from '../src/xml/nombres.js';
-import { generarXmlComunicacionBaja, generarXmlResumenDiario, idResumen } from '../src/xml/resumenes.js';
+import { ErrorArmadoResumen, generarXmlComunicacionBaja, generarXmlResumenDiario, idResumen } from '../src/xml/resumenes.js';
 import { Afectacion, TipoComprobante, type Comprobante } from '../src/tipos.js';
 import { TipoDocIdentidad } from '../src/validaciones/documentos.js';
 import { RUC_EMPRESA, contextoPrueba, empresaPrueba, item, boletaFija as solicitudBoleta, facturaFija as solicitudFactura, validarContraXsd } from './ayudantes.js';
@@ -286,6 +286,10 @@ describe('resumen diario (RC)', () => {
     expect(() =>
       generarXmlResumenDiario({ empresa: empresaPrueba, correlativo: 1, fechaReferencia: '2026-10-20', fechaGeneracion: '2026-10-21', lineas: [{ comprobante: factura, condicion: '1' }] }),
     ).toThrow(/solo admite boletas/);
+    // Con su propio tipo de error: la cola lo manda a revisión en vez de reintentarlo sin fin.
+    expect(() =>
+      generarXmlResumenDiario({ empresa: empresaPrueba, correlativo: 1, fechaReferencia: '2026-10-20', fechaGeneracion: '2026-10-21', lineas: [{ comprobante: factura, condicion: '1' }] }),
+    ).toThrow(ErrorArmadoResumen);
   });
 });
 

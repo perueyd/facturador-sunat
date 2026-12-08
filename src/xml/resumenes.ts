@@ -13,6 +13,9 @@ import type { CondicionResumen } from '../catalogos.js';
 import { Afectacion, TipoComprobante, idComprobante, notaDe, type Comprobante, type Empresa } from '../tipos.js';
 import { crearDocumento, el, emisorResumen, firmaReferencia, monto, terminar } from './comun.js';
 
+/** El resumen o la baja no se puede armar con estos datos: reintentar no lo arregla. */
+export class ErrorArmadoResumen extends Error {}
+
 export interface LineaResumen {
   comprobante: Comprobante;
   condicion: CondicionResumen;
@@ -49,22 +52,22 @@ export interface ComunicacionBaja {
 /** "RC-20261023-1" */
 export function idResumen(prefijo: 'RC' | 'RA', fechaGeneracion: string, correlativo: number): string {
   if (!Number.isInteger(correlativo) || correlativo < 1 || correlativo > 99999) {
-    throw new Error('El correlativo del resumen debe estar entre 1 y 99999.');
+    throw new ErrorArmadoResumen('El correlativo del resumen debe estar entre 1 y 99999.');
   }
   return `${prefijo}-${fechaGeneracion.replaceAll('-', '')}-${correlativo}`;
 }
 
 export function generarXmlResumenDiario(r: ResumenDiario, legible = false): string {
-  if (r.lineas.length === 0) throw new Error('El resumen diario no tiene boletas.');
-  if (r.lineas.length > 500) throw new Error('Máximo 500 líneas por resumen; divídelo en varios.'); // ⚠️ confirmar límite vigente
+  if (r.lineas.length === 0) throw new ErrorArmadoResumen('El resumen diario no tiene boletas.');
+  if (r.lineas.length > 500) throw new ErrorArmadoResumen('Máximo 500 líneas por resumen; divídelo en varios.'); // ⚠️ confirmar límite vigente
   for (const { comprobante: c } of r.lineas) {
     const esBoleta = c.tipo === TipoComprobante.BOLETA;
     const esNotaDeBoleta = notaDe(c)?.referencia.tipo === TipoComprobante.BOLETA;
     if (!esBoleta && !esNotaDeBoleta) {
-      throw new Error(`${idComprobante(c.serie, c.numero)}: el resumen diario solo admite boletas y sus notas.`);
+      throw new ErrorArmadoResumen(`${idComprobante(c.serie, c.numero)}: el resumen diario solo admite boletas y sus notas.`);
     }
     if (c.fechaEmision !== r.fechaReferencia) {
-      throw new Error(`${idComprobante(c.serie, c.numero)}: todas las boletas del resumen deben ser del mismo día.`);
+      throw new ErrorArmadoResumen(`${idComprobante(c.serie, c.numero)}: todas las boletas del resumen deben ser del mismo día.`);
     }
   }
 
@@ -119,11 +122,11 @@ export function generarXmlResumenDiario(r: ResumenDiario, legible = false): stri
 }
 
 export function generarXmlComunicacionBaja(b: ComunicacionBaja, legible = false): string {
-  if (b.lineas.length === 0) throw new Error('La comunicación de baja no tiene comprobantes.');
+  if (b.lineas.length === 0) throw new ErrorArmadoResumen('La comunicación de baja no tiene comprobantes.');
   for (const l of b.lineas) {
-    if (!l.motivo.trim()) throw new Error(`${idComprobante(l.serie, l.numero)}: falta el motivo de la baja.`);
+    if (!l.motivo.trim()) throw new ErrorArmadoResumen(`${idComprobante(l.serie, l.numero)}: falta el motivo de la baja.`);
     if (l.tipo === TipoComprobante.BOLETA) {
-      throw new Error(`${idComprobante(l.serie, l.numero)}: las boletas se anulan en el resumen diario, no con comunicación de baja.`);
+      throw new ErrorArmadoResumen(`${idComprobante(l.serie, l.numero)}: las boletas se anulan en el resumen diario, no con comunicación de baja.`);
     }
   }
   const doc = crearDocumento('voided', 'VoidedDocuments', true);

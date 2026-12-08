@@ -29,7 +29,10 @@ export const MOTIVOS_NOTA_CREDITO: Record<string, string> = {
 };
 
 export function esMotivoNotaCreditoValido(codigo: string): boolean {
-  return Object.hasOwn(MOTIVOS_NOTA_CREDITO, codigo);
+  // El 13 (ajuste de montos o fechas de pago) pide cuotas y montos en cero, que el facturador aún
+  // no arma: pasaba las validaciones y SUNAT lo rechazaba con el número gastado. Se queda en la
+  // lista solo para mostrar el nombre en el PDF.
+  return codigo !== '13' && Object.hasOwn(MOTIVOS_NOTA_CREDITO, codigo);
 }
 
 /**

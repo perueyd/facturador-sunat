@@ -15,7 +15,7 @@ import {
   type DatosNota,
   notaDe,
 } from '../tipos.js';
-import { TipoDocIdentidad, esDniValido, esRucValido } from './documentos.js';
+import { TipoDocIdentidad, esDniValido, esDocExtranjeroValido, esRucValido } from './documentos.js';
 import { esMotivoNotaCreditoValido, esMotivoNotaDebitoValido } from '../catalogos.js';
 import { esFecha } from '../fechas.js';
 
@@ -162,6 +162,12 @@ function validarCliente(d: DatosAValidar): string[] {
   if (c.tipoDoc === TipoDocIdentidad.RUC && !esRucValido(c.numeroDoc)) {
     errores.push(`El RUC "${c.numeroDoc}" no es válido: revisa que tenga 11 dígitos y esté bien escrito.`);
   }
+  // Carné de extranjería o pasaporte: con número (antes, sin número pasaban como «sin documento»
+  // y el XML salía con el número vacío, que SUNAT rechaza con el correlativo ya gastado).
+  if ((c.tipoDoc === TipoDocIdentidad.CARNET_EXTRANJERIA || c.tipoDoc === TipoDocIdentidad.PASAPORTE) && !esDocExtranjeroValido(c.numeroDoc)) {
+    const nombreDoc = c.tipoDoc === TipoDocIdentidad.PASAPORTE ? 'pasaporte' : 'carné de extranjería';
+    errores.push(`El número de ${nombreDoc} "${c.numeroDoc}" no es válido: solo letras y números, sin espacios (hasta 15).`);
+  }
 
   if (tipoBase === TipoComprobante.FACTURA) {
     if (c.tipoDoc !== TipoDocIdentidad.RUC) {
@@ -171,7 +177,7 @@ function validarCliente(d: DatosAValidar): string[] {
   }
 
   if (tipoBase === TipoComprobante.BOLETA) {
-    const sinDocumento = c.tipoDoc === TipoDocIdentidad.SIN_DOCUMENTO || !c.numeroDoc.trim();
+    const sinDocumento = c.tipoDoc === TipoDocIdentidad.SIN_DOCUMENTO;
     if (d.totales.importeTotal.gt(d.parametros.montoBoletaIdentificar) && sinDocumento) {
       errores.push(
         `La boleta supera S/ ${d.parametros.montoBoletaIdentificar.toFixed(2)}: es obligatorio el DNI (u otro documento) y el nombre del cliente.`,
@@ -212,6 +218,12 @@ function validarFormaPago(d: DatosAValidar): string[] {
   }
   const cuotas = d.formaPago.cuotas;
   if (cuotas.length === 0) errores.push('Una venta al crédito necesita al menos una cuota.');
+  // Cada cuota con 2 decimales como máximo: el XML y la base las guardan redondeadas a 2, y
+  // 333.335 + 333.335 + 333.33 suma 1000 aquí pero 1000.01 en el XML (SUNAT lo rechaza con el
+  // número ya gastado).
+  if (cuotas.some((q) => !/^\d+(\.\d{1,2})?$/.test(String(q.monto).trim()))) {
+    errores.push('Cada cuota debe ser un monto con hasta 2 decimales, por ejemplo "500.00".');
+  }
   let montos;
   try {
     montos = cuotas.map((q) => dec(q.monto));

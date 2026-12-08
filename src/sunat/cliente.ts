@@ -86,7 +86,10 @@ function texto(doc: Document, nombre: string): string | undefined {
 export function codigoDeFault(faultcode: string, faultstring: string): string {
   const deCodigo = faultcode.replace(/\D+/g, '');
   if (deCodigo) return deCodigo.padStart(4, '0');
-  const deMensaje = faultstring.match(/\b\d{3,4}\b/)?.[0];
+  // Solo al INICIO, con la forma de SUNAT «0100 - texto». Antes valía cualquier número del
+  // mensaje: «Error interno al procesar el 2026-12-08» se leía como el código 2026 (rango de
+  // rechazo) y el comprobante quedaba RECHAZADO sin que SUNAT lo hubiera revisado.
+  const deMensaje = faultstring.match(/^\s*(\d{3,4})\b/)?.[1];
   return deMensaje ? deMensaje.padStart(4, '0') : 'DESCONOCIDO';
 }
 
