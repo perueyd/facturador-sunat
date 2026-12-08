@@ -32,7 +32,7 @@ import { idComprobanteLegible, type Empresa } from '../tipos.js';
 import { CondicionResumen } from '../catalogos.js';
 import { ahoraLima } from '../fechas.js';
 import { nombreArchivoComprobante, nombreArchivoResumen } from '../xml/nombres.js';
-import { generarXmlComunicacionBaja, generarXmlResumenDiario, idResumen } from '../xml/resumenes.js';
+import { ErrorArmadoResumen, generarXmlComunicacionBaja, generarXmlResumenDiario, idResumen } from '../xml/resumenes.js';
 
 export interface ServiciosEnvio extends ServiciosFirma {
   crearCliente(url: string, credenciales: CredencialesSunat): ClienteSunat;
@@ -197,6 +197,12 @@ async function clasificarError(db: Db, e: unknown): Promise<{ desenlace: Desenla
   }
   if (e instanceof ErrorRespuestaSunat) {
     const x = await explicarCodigo(db, e.codigo, e.mensajeSunat);
+    // Falla de SUNAT sin código (p. ej. «env:Server / NullPointerException»): es SU servidor, no
+    // el comprobante. Se reintenta solo (la cola avisa si se alarga); antes quedaba parado para
+    // revisión manual aunque el plazo legal siguiera corriendo.
+    if (e.codigo === 'DESCONOCIDO') {
+      return { desenlace: { tipo: 'REINTENTAR', error: x.mensaje }, codigo: e.codigo, http: e.httpEstado, mensaje: x.mensaje, esRechazo: false };
+    }
     if (x.reintentable) return { desenlace: { tipo: 'REINTENTAR', error: x.mensaje }, codigo: e.codigo, http: e.httpEstado, mensaje: x.mensaje, esRechazo: false };
     if (CODIGOS_YA_REGISTRADO.has(e.codigo)) {
       const msg = `${x.mensaje} (No se reenvía automáticamente para no duplicar.)`;
@@ -223,11 +229,27 @@ async function prepararConexion(db: Db, s: ServiciosEnvio, empresaId: string, ru
 
 async function enviarComprobante(db: Db, s: ServiciosEnvio, t: Trabajo): Promise<Desenlace> {
   const id = t.referencia_id;
-  const estadoActual = await db.query(`SELECT estado, ambiente_sunat FROM comprobantes WHERE id = $1`, [id]);
+  const estadoActual = await db.query(
+    `SELECT c.estado, c.ambiente_sunat, r.estado AS referencia_estado, r.serie AS referencia_serie, r.numero AS referencia_numero
+     FROM comprobantes c LEFT JOIN comprobantes r ON r.id = c.comprobante_referencia_id WHERE c.id = $1`,
+    [id],
+  );
   const fila = estadoActual.rows[0];
   if (!fila) return { tipo: 'REVISAR', error: 'El comprobante del trabajo no existe.' };
   if (!['EMITIDO_LOCAL', 'PENDIENTE_ENVIO'].includes(fila.estado)) return { tipo: 'HECHO' }; // ya resuelto antes
   const ambiente = fila.ambiente_sunat as Ambiente;
+
+  // Una nota sale DESPUÉS de que SUNAT acepte el comprobante que modifica. Si no, podía llegar
+  // antes que él (el original esperando un reintento) o quedar apuntando a uno rechazado.
+  if (fila.referencia_estado) {
+    const ref = `${idComprobanteLegible(fila.referencia_serie as string, Number(fila.referencia_numero))}`;
+    if (['EMITIDO_LOCAL', 'PENDIENTE_ENVIO'].includes(fila.referencia_estado)) {
+      return { tipo: 'REINTENTAR', error: `Espera a que SUNAT acepte primero ${ref}, el comprobante que modifica.`, esperaMinutos: 5 };
+    }
+    if (!['ACEPTADO', 'ACEPTADO_OBS'].includes(fila.referencia_estado)) {
+      return { tipo: 'REVISAR', error: `No se envía: el comprobante que modifica (${ref}) está ${String(fila.referencia_estado).toLowerCase()}. Anula esta nota o corrige el original.` };
+    }
+  }
 
   let firmado;
   try {
@@ -263,7 +285,10 @@ async function enviarComprobante(db: Db, s: ServiciosEnvio, t: Trabajo): Promise
     return x.desenlace;
   }
 
-  await enTransaccion(db, async (tx) => {
+  // SUNAT ya respondió: su constancia (CDR) no puede perderse. Si guardarla falla, reenviar daría
+  // «ya registrado» (1033) y el CDR no volvería: se reintenta aquí mismo y, si aun así no se puede,
+  // queda para revisar diciendo QUÉ respondió SUNAT, sin reenviar.
+  const guardarRespuesta = () => enTransaccion(db, async (tx) => {
     await registrarEnvio(tx, {
       empresaId: t.empresa_id, tipo: t.tipo, referenciaId: id, metodo: 'sendBill', ambiente, inicio,
       codigo: cdr.codigo, mensaje: cdr.descripcion, resultado: cdr.resultado,
@@ -278,7 +303,29 @@ async function enviarComprobante(db: Db, s: ServiciosEnvio, t: Trabajo): Promise
     }
     await cambiarEstado(tx, id, cdr.resultado, `SUNAT: ${mensaje}`, { codigo: cdr.codigo, mensaje, observaciones: cdr.observaciones });
   });
+  const guardado = await conReintentos(guardarRespuesta);
+  if (!guardado.ok) {
+    const msg = `SUNAT respondió ${cdr.resultado} (código ${cdr.codigo}) a ${legible}, pero no se pudo guardar su constancia (CDR): ${guardado.error}. No lo reenvíes: descarga el CDR desde SUNAT (Consulta de validez con tu Clave SOL) y avisa a soporte.`;
+    await registrarEnvio(db, {
+      empresaId: t.empresa_id, tipo: t.tipo, referenciaId: id, metodo: 'sendBill', ambiente, inicio,
+      codigo: cdr.codigo, mensaje: msg, resultado: 'REVISAR',
+    }).catch(() => undefined);
+    return { tipo: 'REVISAR', error: msg };
+  }
   return { tipo: 'HECHO' };
+}
+
+/** Repite una operación de base de datos que falló (p. ej. un corte de conexión pasajero). */
+async function conReintentos(fn: () => Promise<void>, esperasMs: number[] = [500, 2000]): Promise<{ ok: true } | { ok: false; error: string }> {
+  for (let i = 0; ; i++) {
+    try {
+      await fn();
+      return { ok: true };
+    } catch (e) {
+      if (i >= esperasMs.length) return { ok: false, error: e instanceof Error ? e.message : String(e) };
+      await new Promise((r) => setTimeout(r, esperasMs[i]));
+    }
+  }
 }
 
 async function cambiarEstado(
@@ -411,6 +458,9 @@ async function enviarResumen(db: Db, s: ServiciosEnvio, t: Trabajo): Promise<Des
     const cliente = await prepararConexion(db, s, d.empresaId, empresa.ruc, d.ambiente);
     ticket = await cliente.sendSummary(nombre, xml);
   } catch (e) {
+    // Un resumen o una baja que no se puede armar (más líneas de las permitidas, boletas de días
+    // distintos…) fallará igual en cada intento: va a revisión, no a reintentos sin fin.
+    if (e instanceof ErrorArmadoResumen) return { tipo: 'REVISAR', error: `No se pudo armar ${nombre}: ${e.message}` };
     const x = await clasificarError(db, e);
     await enTransaccion(db, async (tx) => {
       await registrarEnvio(tx, {

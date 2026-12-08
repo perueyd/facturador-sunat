@@ -237,13 +237,19 @@ describe.skipIf(!URL_PRUEBAS)('emisión con base de datos', () => {
     // Es un cargo, no una venta de mercadería: no descuenta stock.
     expect((await db.query(`SELECT count(*)::int AS n FROM movimientos_stock WHERE comprobante_id = $1`, [debito.id])).rows[0].n).toBe(0);
 
-    // Una nota de crédito posterior puede rebajar hasta lo facturado más lo cargado (100 + 50).
+    // Una nota de crédito posterior puede rebajar hasta lo facturado más lo cargado (100 + 50),
+    // pero el cargo cuenta solo cuando SUNAT lo acepta: si la nota de débito fuera rechazada, la
+    // de crédito habría rebajado 50 de más.
     const nc = (monto: string) => emitirComprobante(db, pedido({
       solicitud: {
         ...solicitudFactura({ items: [item(monto)] }), tipo: TipoComprobante.NOTA_CREDITO, serie: 'FC01',
         notaCredito: { referencia: { tipo: TipoComprobante.FACTURA, serie: 'F001', numero: factura.comprobante.numero }, motivoCodigo: '09', motivoDescripcion: 'Rebaja' },
       },
     }));
+    const pendiente = await nc('100.01');
+    if (pendiente.resultado === 'ERROR_VALIDACION') expect(pendiente.errores[0]).toMatch(/supera el saldo.*S\/ 100.00/);
+    else throw new Error('la nota de débito pendiente no debió sumar');
+    await db.query(`UPDATE comprobantes SET estado = 'ACEPTADO' WHERE id = $1`, [debito.id]);
     const excede = await nc('150.01');
     if (excede.resultado === 'ERROR_VALIDACION') expect(excede.errores[0]).toMatch(/supera el saldo.*S\/ 150.00/);
     else throw new Error('debió rechazarse');

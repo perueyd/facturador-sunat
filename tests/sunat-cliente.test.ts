@@ -55,6 +55,8 @@ describe('piezas del envío', () => {
     expect(codigoDeFault('soap-env:Server', '0100 - El sistema no puede responder')).toBe('0100');
     expect(codigoDeFault('soap-env:Client.2335', 'x')).toBe('2335');
     expect(codigoDeFault('env:Server', 'NullPointerException')).toBe('DESCONOCIDO');
+    // Un número suelto en el mensaje (una fecha) no es un código: se leía «2026», rango de rechazo.
+    expect(codigoDeFault('env:Server', 'Error interno al procesar el 2026-12-08')).toBe('DESCONOCIDO');
   });
 
   it('rangos de códigos: excepción, rechazo, observación', () => {

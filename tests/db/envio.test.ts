@@ -16,6 +16,7 @@ import { generarLlaveMaestra } from '../../src/seguridad/cifrado.js';
 import { ClienteSunatSoap } from '../../src/sunat/cliente.js';
 import { ahoraLima } from '../../src/fechas.js';
 import { digitoVerificadorRuc } from '../../src/validaciones/documentos.js';
+import { TipoComprobante } from '../../src/tipos.js';
 import { solicitudBoleta, solicitudFactura } from '../ayudantes.js';
 import { crearPfxPrueba } from '../certificado-prueba.js';
 import { SunatSimulado } from '../sunat-simulado.js';
@@ -178,6 +179,73 @@ describe.skipIf(!URL_PRUEBAS)('envío a SUNAT (simulado) con base de datos', () 
     expect(t.ultimo_error).toMatch(/1033.*No se reenvía automáticamente/);
     avanzar(600);
     await procesarCola(db, s);
+    expect(sunat.contar('sendBill')).toBe(1);
+  });
+
+  it('falla de SUNAT sin código (aunque el mensaje traiga una fecha): se reintenta, no se rechaza', async () => {
+    sunat.colaBill.push({ modo: 'fault', codigo: '', mensaje: 'NullPointerException al procesar el 2026-12-08' });
+    const id = await emitir();
+    expect((await procesarCola(db, s)).reintentos).toBe(1);
+    expect((await estado(id)).estado).toBe('PENDIENTE_ENVIO');
+    expect((await trabajo(id)).estado).toBe('PENDIENTE');
+    avanzar(5);
+    await procesarCola(db, s);
+    expect((await estado(id)).estado).toBe('ACEPTADO');
+  });
+
+  it('una nota de crédito espera a que SUNAT acepte el comprobante que modifica', async () => {
+    sunat.colaBill.push({ modo: 'http500' }); // la factura no sale a la primera
+    const factura = await emitir(solicitudFactura({ fechaEmision: hoy }));
+    await procesarCola(db, s);
+    const num = (await db.query(`SELECT numero FROM comprobantes WHERE id = $1`, [factura])).rows[0].numero as number;
+    const nota = await emitir({
+      ...solicitudFactura({ fechaEmision: hoy }), tipo: TipoComprobante.NOTA_CREDITO, serie: 'FC01',
+      notaCredito: { referencia: { tipo: TipoComprobante.FACTURA, serie: 'F001', numero: num }, motivoCodigo: '01', motivoDescripcion: 'Anulación' },
+    });
+    await procesarCola(db, s);
+    expect(sunat.contar('sendBill')).toBe(1); // la nota NO salió antes que su factura
+    expect((await trabajo(nota)).ultimo_error).toMatch(/Espera a que SUNAT acepte primero F001-/);
+    avanzar(10);
+    await procesarCola(db, s);
+    expect((await estado(factura)).estado).toBe('ACEPTADO');
+    avanzar(10);
+    await procesarCola(db, s);
+    expect((await estado(nota)).estado).toBe('ACEPTADO');
+  });
+
+  it('una nota cuyo original fue rechazado no se envía: queda para revisar', async () => {
+    sunat.colaBill.push({ modo: 'http500' }, { modo: 'rechazarCdr', codigo: '2800' });
+    const factura = await emitir(solicitudFactura({ fechaEmision: hoy }));
+    await procesarCola(db, s);
+    const num = (await db.query(`SELECT numero FROM comprobantes WHERE id = $1`, [factura])).rows[0].numero as number;
+    const nota = await emitir({
+      ...solicitudFactura({ fechaEmision: hoy }), tipo: TipoComprobante.NOTA_CREDITO, serie: 'FC01',
+      notaCredito: { referencia: { tipo: TipoComprobante.FACTURA, serie: 'F001', numero: num }, motivoCodigo: '01', motivoDescripcion: 'Anulación' },
+    });
+    avanzar(10);
+    await procesarCola(db, s); // la factura: rechazada
+    avanzar(10);
+    await procesarCola(db, s);
+    expect((await estado(factura)).estado).toBe('RECHAZADO');
+    const t = await trabajo(nota);
+    expect(t.estado).toBe('FALLIDO_REVISAR');
+    expect(t.ultimo_error).toMatch(/está rechazado/);
+    expect(sunat.contar('sendBill')).toBe(2);
+  });
+
+  it('SUNAT aceptó pero no se pudo guardar el CDR: no se reenvía y queda para revisar diciendo qué respondió', async () => {
+    const id = await emitir();
+    const real = s.almacen;
+    const sinCdr = Object.create(real) as typeof real;
+    sinCdr.guardar = async (ruta, ...resto) => {
+      if (ruta.includes('/cdr/')) throw new Error('disco lleno');
+      return real.guardar(ruta, ...resto);
+    };
+    const v = await procesarCola(db, { ...s, almacen: sinCdr });
+    expect(v.revisar).toBe(1);
+    const t = await trabajo(id);
+    expect(t.estado).toBe('FALLIDO_REVISAR');
+    expect(t.ultimo_error).toMatch(/SUNAT respondió ACEPTADO.*no se pudo guardar su constancia.*No lo reenvíes/);
     expect(sunat.contar('sendBill')).toBe(1);
   });
 

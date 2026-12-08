@@ -135,13 +135,17 @@ async function emitirEnTransaccion(tx: Tx, p: PedidoEmision): Promise<string> {
         ...(o.cliente_direccion ? { direccion: o.cliente_direccion as string } : {}),
       },
     };
-    // Lo que se puede acreditar: el original, más lo que le sumaron sus notas de débito, menos
-    // lo que ya rebajaron sus notas de crédito.
+    // Lo que se puede acreditar: el original, más lo que le sumaron sus notas de débito YA
+    // ACEPTADAS por SUNAT (una pendiente puede ser rechazada y entonces no sumó nada), menos lo
+    // que ya rebajaron sus notas de crédito (estas cuentan aunque estén pendientes: restan).
     const previas = await tx.query(
-      `SELECT tipo_comprobante, importe_total FROM comprobantes WHERE comprobante_referencia_id = $1 AND estado NOT IN ('RECHAZADO', 'ANULADO')`,
+      `SELECT tipo_comprobante, estado, importe_total FROM comprobantes WHERE comprobante_referencia_id = $1 AND estado NOT IN ('RECHAZADO', 'ANULADO')`,
       [referenciaId],
     );
-    const de = (tipo: string) => sumar(previas.rows.filter((f) => f.tipo_comprobante === tipo).map((f) => dec(f.importe_total as string)));
+    const ACEPTADOS = ['ACEPTADO', 'ACEPTADO_OBS'];
+    const de = (tipo: string) => sumar(previas.rows
+      .filter((f) => f.tipo_comprobante === tipo && (tipo !== TipoComprobante.NOTA_DEBITO || ACEPTADOS.includes(f.estado as string)))
+      .map((f) => dec(f.importe_total as string)));
     if (s.tipo === TipoComprobante.NOTA_CREDITO) {
       saldoReferencia = { nombre: nombreRef, disponible: dec(o.importe_total as string).plus(de(TipoComprobante.NOTA_DEBITO)).minus(de(TipoComprobante.NOTA_CREDITO)) };
     }

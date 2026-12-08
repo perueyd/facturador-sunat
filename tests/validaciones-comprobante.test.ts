@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { prepararComprobante } from '../src/comprobantes/preparar.js';
 import { Decimal } from '../src/dinero.js';
+import { ahoraLima } from '../src/fechas.js';
 import { Afectacion, TipoComprobante } from '../src/tipos.js';
 import { TipoDocIdentidad } from '../src/validaciones/documentos.js';
 import { RUC_CLIENTE, contextoPrueba, item, solicitudBoleta, solicitudFactura } from './ayudantes.js';
@@ -80,19 +81,49 @@ describe('facturas', () => {
   });
 
   it('crédito: las cuotas deben sumar el total y vencer después de la emisión', () => {
+    // Fechas contadas desde HOY: con fechas fijas («2026-11-20») la prueba dejó de pasar sola
+    // el 07/12/2026, cuando la emisión (hoy) pasó a ser posterior a la primera cuota.
+    const enDias = (n: number) => new Date(Date.parse(`${ahoraLima().fecha}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
     const bien = solicitudFactura({
       items: [item('1000.00')],
-      formaPago: { tipo: 'CREDITO', cuotas: [{ monto: '500.00', fechaVencimiento: '2026-11-20' }, { monto: '500.00', fechaVencimiento: '2026-12-20' }] },
+      formaPago: { tipo: 'CREDITO', cuotas: [{ monto: '500.00', fechaVencimiento: enDias(30) }, { monto: '500.00', fechaVencimiento: enDias(60) }] },
     });
     expect(errores(bien, contextoPrueba)).toEqual([]);
 
     const mal = solicitudFactura({
       items: [item('1000.00')],
-      formaPago: { tipo: 'CREDITO', cuotas: [{ monto: '400.00', fechaVencimiento: '2026-10-01' }] },
+      formaPago: { tipo: 'CREDITO', cuotas: [{ monto: '400.00', fechaVencimiento: enDias(-1) }] },
     });
     const e = errores(mal, contextoPrueba).join(' ');
     expect(e).toMatch(/suma de las cuotas/);
     expect(e).toMatch(/debe vencer después/);
+  });
+});
+
+describe('revisión del 08/12/2026', () => {
+  it('las cuotas llevan como mucho 2 decimales (si no, el XML suma un céntimo de más)', () => {
+    const s = solicitudFactura({
+      items: [item('1000.00')],
+      formaPago: { tipo: 'CREDITO', cuotas: ['333.335', '333.335', '333.33'].map((monto) => ({ monto, fechaVencimiento: '2099-01-01' })) },
+    });
+    expect(errores(s, contextoPrueba).join(' ')).toMatch(/hasta 2 decimales/);
+  });
+
+  it('carné de extranjería o pasaporte sin número no pasa como «sin documento»', () => {
+    for (const tipoDoc of [TipoDocIdentidad.CARNET_EXTRANJERIA, TipoDocIdentidad.PASAPORTE]) {
+      const sinNumero = solicitudBoleta({ cliente: { tipoDoc, numeroDoc: '', nombre: 'JOHN SMITH' } });
+      expect(errores(sinNumero, contextoPrueba).join(' ')).toMatch(/no es válido/);
+      const conNumero = solicitudBoleta({ cliente: { tipoDoc, numeroDoc: 'AB1234567', nombre: 'JOHN SMITH' } });
+      expect(errores(conNumero, contextoPrueba)).toEqual([]);
+    }
+  });
+
+  it('nota de crédito con motivo 13: no se permite hasta que el facturador arme sus cuotas', () => {
+    const nc = solicitudFactura({
+      tipo: TipoComprobante.NOTA_CREDITO, serie: 'FC01',
+      notaCredito: { referencia: { tipo: TipoComprobante.FACTURA, serie: 'F001', numero: 1 }, motivoCodigo: '13', motivoDescripcion: 'Cambio de fecha de pago' },
+    });
+    expect(errores(nc, contextoPrueba).join(' ')).toMatch(/Motivo de nota de crédito no válido: "13"/);
   });
 });
 

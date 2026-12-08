@@ -7,6 +7,16 @@ export function esDniValido(dni: string): boolean {
   return /^\d{8}$/.test(dni);
 }
 
+/**
+ * Carné de extranjería o pasaporte: letras o números, sin espacios, hasta 15. Lo seguro es que no
+ * puede ir vacío (SUNAT: error 2014 / 2802 de db/datos/sunat-codigos-error.xml). ⚠️ El tope de
+ * 15 no está confirmado en la norma (07/12/2026): es holgado a propósito para no frenar un
+ * documento válido; confirmar con el listado de validaciones vigente antes de producción.
+ */
+export function esDocExtranjeroValido(numero: string): boolean {
+  return /^[A-Za-z0-9]{1,15}$/.test(numero);
+}
+
 const PESOS_RUC = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2] as const;
 const PREFIJOS_RUC = ['10', '15', '16', '17', '20'] as const;
 
