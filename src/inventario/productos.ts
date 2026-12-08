@@ -41,13 +41,21 @@ export function normalizarSku(texto: string): string | undefined {
   return /^[A-Z0-9][A-Z0-9._-]{0,39}$/.test(sku) ? sku : undefined;
 }
 
-export async function guardarProducto(db: Db, empresaId: string, p: DatosProducto): Promise<string> {
+export async function guardarProducto(db: Db, empresaId: string, p: DatosProducto, usuarioId?: string): Promise<string> {
   const sku = normalizarSku(p.sku);
   if (!sku) throw new ErrorInventario('SKU inválido: letras, números, punto, guion o guion bajo (máx. 40).');
   if (!p.nombre.trim()) throw new ErrorInventario('Falta el nombre del producto.');
-  const precio = dec(p.precio);
+  // Un precio mal escrito («1,50», «S/ 20») se explica; antes daba un error interno.
+  const numero = (texto: string, que: string) => {
+    try {
+      return dec(texto);
+    } catch {
+      throw new ErrorInventario(`${que} no es un número válido: escríbelo con punto decimal, por ejemplo 150.50.`);
+    }
+  };
+  const precio = numero(p.precio, 'El precio');
   if (precio.isNegative()) throw new ErrorInventario('El precio no puede ser negativo.');
-  const minimo = p.stockMinimo === undefined ? null : dec(p.stockMinimo);
+  const minimo = p.stockMinimo === undefined ? null : numero(p.stockMinimo, 'El stock mínimo');
   const barras = p.codigoBarras?.trim() || null;
   if (barras && !/^[A-Za-z0-9._-]{3,40}$/.test(barras)) throw new ErrorInventario('Código de barras inválido: solo letras y números (3 a 40).');
   if (barras) {
@@ -73,6 +81,11 @@ export async function guardarProducto(db: Db, empresaId: string, p: DatosProduct
      RETURNING id`,
     [empresaId, sku, p.nombre.trim(), precio.toString(), p.unidad ?? 'NIU', p.controlaStock ?? true, minimo?.toString() ?? null, marcaId, barras,
       p.codigoBarras !== undefined, categoria, p.categoria !== undefined],
+  );
+  // Quién cambió el precio o el nombre, y cuándo (CLAUDE.md: log de cada acción).
+  await db.query(
+    `INSERT INTO auditoria (empresa_id, usuario_id, accion, entidad, entidad_id, despues) VALUES ($1, $2, 'GUARDAR_PRODUCTO', 'productos', $3, $4)`,
+    [empresaId, usuarioId ?? null, r.rows[0].id, JSON.stringify({ sku, nombre: p.nombre.trim(), precio: precio.toString(), stockMinimo: minimo?.toString() ?? null })],
   );
   return r.rows[0].id as string;
 }

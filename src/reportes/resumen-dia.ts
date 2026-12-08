@@ -17,12 +17,14 @@ export interface ResumenDia {
   alertasAbiertas: number;
 }
 
+// Las ventas salen de la vista ventas_todas (migración 044), como Estadísticas y el Inicio: también
+// las boletas impresas sin internet y las emitidas en SUNAT y subidas. Antes solo leía las de aquí.
 const NOMBRES: Record<string, string> = { '01': 'FACTURA', '03': 'BOLETA', '08': 'NOTA_DEBITO' };
 
 export async function resumenDelDia(db: Db, empresaId: string, fecha = ahoraLima().fecha): Promise<ResumenDia> {
   const ventas = await db.query(
     `SELECT tipo_comprobante AS tipo, count(*)::int AS cantidad, coalesce(sum(importe_total), 0)::text AS total
-     FROM comprobantes WHERE empresa_id = $1 AND fecha_emision = $2 AND estado NOT IN ('RECHAZADO', 'ANULADO')
+     FROM ventas_todas WHERE empresa_id = $1 AND fecha_emision = $2 AND estado NOT IN ('RECHAZADO', 'ANULADO')
      GROUP BY tipo_comprobante`,
     [empresaId, fecha],
   );
@@ -65,7 +67,8 @@ export async function resumenDelDia(db: Db, empresaId: string, fecha = ahoraLima
   return {
     fecha,
     ventas: {
-      cantidad: totalesVenta.reduce((a, f) => a + (f.cantidad as number), 0),
+      // Como Estadísticas: la nota de débito suma al monto pero no es una venta más.
+      cantidad: totalesVenta.filter((f) => f.tipo !== '08').reduce((a, f) => a + (f.cantidad as number), 0),
       total: sumar(totalesVenta.map((f) => dec(f.total))).toFixed(2),
       porTipo,
     },

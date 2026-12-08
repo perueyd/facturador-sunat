@@ -9,6 +9,7 @@ import { ahoraLima } from '../../src/fechas.js';
 import { registrarCompra } from '../../src/inventario/compras.js';
 import { guardarProducto } from '../../src/inventario/productos.js';
 import { estadisticas } from '../../src/reportes/estadisticas.js';
+import { resumenDelDia } from '../../src/reportes/resumen-dia.js';
 import { grupoCronograma, tablero } from '../../src/reportes/tablero.js';
 import { digitoVerificadorRuc } from '../../src/validaciones/documentos.js';
 import { RUC_CLIENTE, item, solicitudBoleta } from '../ayudantes.js';
@@ -87,6 +88,8 @@ describe.skipIf(!URL_PRUEBAS)('tablero', () => {
     expect(e.mes.ventas).toBe('118.00');
     expect(e.canales).toEqual([expect.objectContaining({ canal: 'Emitidas en SUNAT' })]);
     expect(e.vendedores).toEqual([expect.objectContaining({ vendedor: 'Emitidas en SUNAT', ventas: '118.00' })]);
+    // Y en el resumen del día (antes leía solo los comprobantes emitidos aquí).
+    expect((await resumenDelDia(db, f.empresaId, '2026-11-03')).ventas).toMatchObject({ cantidad: 2, total: '177.00' });
   });
 
   it('buen contribuyente usa su propia columna', async () => {

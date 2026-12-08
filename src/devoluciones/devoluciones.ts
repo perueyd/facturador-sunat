@@ -20,7 +20,7 @@ import { enTransaccion, type Db } from '../db/conexion.js';
 import { Decimal, dec, redondear, sumar } from '../dinero.js';
 import { ahoraLima } from '../fechas.js';
 import { revisarStock } from '../inventario/stock.js';
-import { TipoComprobante, idComprobanteLegible } from '../tipos.js';
+import { Afectacion, TipoComprobante, idComprobanteLegible } from '../tipos.js';
 
 export interface DatosDevolucion {
   empresaId: string;
@@ -87,6 +87,22 @@ async function registrarConCandado(db: Db, d: DatosDevolucion): Promise<Devoluci
     [d.comprobanteId],
   );
   const devuelto = new Map(previas.rows.map((f) => [Number(f.item_orden), dec(f.cantidad as string)]));
+  // Una nota de crédito de devolución (06/07) emitida aparte, sin pasar por aquí, ya regresó
+  // productos al stock y no dice de qué línea: devolver de nuevo podía reingresar dos veces lo
+  // mismo. Se frena y se explica.
+  const sueltas = await db.query(
+    `SELECT nc.serie, nc.numero FROM comprobantes nc
+      WHERE nc.comprobante_referencia_id = $1 AND nc.tipo_comprobante = '07' AND nc.motivo_nota_codigo IN ('06', '07')
+        AND nc.estado NOT IN ('RECHAZADO', 'ANULADO')
+        AND NOT EXISTS (SELECT 1 FROM devoluciones dv WHERE dv.nota_credito_id = nc.id)`,
+    [d.comprobanteId],
+  );
+  if (sueltas.rows[0]) {
+    throw new ErrorDevolucion(
+      `${nombre} ya tiene la nota de crédito ${idComprobanteLegible(sueltas.rows[0].serie, Number(sueltas.rows[0].numero))} de devolución emitida aparte: `
+      + 'no se puede registrar otra devolución aquí sin riesgo de contar dos veces el mismo producto. Revisa el stock a mano.',
+    );
+  }
   const hayPrevias = previas.rows.length > 0;
 
   const pedidos = new Map<number, { cantidad: Decimal; danado: boolean }>();
@@ -106,12 +122,17 @@ async function registrarConCandado(db: Db, d: DatosDevolucion): Promise<Devoluci
   // ¿Se devuelve TODO lo vendido, de una vez? Entonces es una devolución total.
   const total = !hayPrevias && c.items.every((l, i) => pedidos.get(i + 1)?.cantidad.eq(l.cantidad));
 
-  // Con descuento global, cada línea vale (lo cobrado / suma de las líneas).
+  // Con descuento global, cada línea GRAVADA vale (lo cobrado de los gravados / su suma): el
+  // descuento solo rebaja productos con IGV (calcularTotales). Antes se repartía también sobre los
+  // exonerados e inafectos y se devolvía de menos por ellos y de más por los gravados.
   const sumaLineas = sumar(c.items.map((l) => l.total));
-  const factor = c.totales.importeTotal.div(sumaLineas);
+  const sumaGravados = sumar(c.items.filter((l) => l.afectacion === Afectacion.GRAVADO).map((l) => l.total));
+  const descuento = sumaLineas.minus(c.totales.importeTotal);
+  const factorGravado = sumaGravados.isZero() ? new Decimal(1) : sumaGravados.minus(descuento).div(sumaGravados);
   const ordenes = [...pedidos.keys()].sort((a, b) => a - b);
   const montos = ordenes.map((orden) => {
     const linea = c.items[orden - 1]!;
+    const factor = linea.afectacion === Afectacion.GRAVADO ? factorGravado : new Decimal(1);
     return redondear(linea.total.times(pedidos.get(orden)!.cantidad.div(linea.cantidad)).times(factor));
   });
   if (total) {
@@ -132,6 +153,24 @@ async function registrarConCandado(db: Db, d: DatosDevolucion): Promise<Devoluci
       afectacion: linea.afectacion,
     };
   });
+
+  // El reembolso se valida ANTES de emitir: si fallaba después, la nota de crédito quedaba
+  // emitida (y el stock devuelto) sin su devolución registrada, y bloqueaba las siguientes.
+  const totalPrevisto = sumar(montos);
+  let reembolso: Decimal | undefined;
+  if (d.reembolso) {
+    try {
+      reembolso = d.reembolso.monto === undefined ? totalPrevisto : dec(d.reembolso.monto);
+    } catch {
+      throw new ErrorDevolucion('El monto del reembolso no es un número válido (por ejemplo 50.00).');
+    }
+    if (reembolso.lte(0) || reembolso.gt(totalPrevisto)) {
+      throw new ErrorDevolucion(`El reembolso debe ser mayor que cero y no pasar de la nota de crédito (S/ ${totalPrevisto.toFixed(2)}).`);
+    }
+    if (d.reembolso.cuentaId && !(await db.query(`SELECT 1 FROM cuentas_cobro WHERE empresa_id = $1 AND id = $2::uuid AND activa`, [d.empresaId, d.reembolso.cuentaId])).rowCount) {
+      throw new ErrorDevolucion('La cuenta de la que salió el dinero no existe o está desactivada.');
+    }
+  }
 
   const ncSerie = c.tipo === TipoComprobante.FACTURA ? 'FC01' : 'BC01';
   const n = await db.query(`SELECT count(*)::int AS n FROM devoluciones WHERE comprobante_origen_id = $1`, [d.comprobanteId]);
@@ -166,14 +205,6 @@ async function registrarConCandado(db: Db, d: DatosDevolucion): Promise<Devoluci
     throw new ErrorDevolucion(
       `Ya hay una nota de crédito ${idComprobanteLegible(nc.comprobante.serie, nc.comprobante.numero)} sin registrar de un intento anterior, por otro monto. Revísala antes de continuar.`,
     );
-  }
-
-  let reembolso: Decimal | undefined;
-  if (d.reembolso) {
-    reembolso = d.reembolso.monto === undefined ? totalNc : dec(d.reembolso.monto);
-    if (reembolso.lte(0) || reembolso.gt(totalNc)) {
-      throw new ErrorDevolucion(`El reembolso debe ser mayor que cero y no pasar de la nota de crédito (S/ ${totalNc.toFixed(2)}).`);
-    }
   }
 
   const devolucionId = await enTransaccion(db, async (tx) => {

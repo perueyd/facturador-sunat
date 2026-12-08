@@ -20,6 +20,7 @@ import { ajustarStock, guardarProducto, listarStock } from '../../src/inventario
 import { generarLlaveMaestra } from '../../src/seguridad/cifrado.js';
 import { ClienteSunatSoap } from '../../src/sunat/cliente.js';
 import { digitoVerificadorRuc } from '../../src/validaciones/documentos.js';
+import { Afectacion, TipoComprobante } from '../../src/tipos.js';
 import { item, solicitudBoleta } from '../ayudantes.js';
 import { crearPfxPrueba } from '../certificado-prueba.js';
 import { SunatSimulado } from '../sunat-simulado.js';
@@ -186,6 +187,45 @@ describe.skipIf(!URL_PRUEBAS)('devoluciones', () => {
     const r = await devolver(id, { items: [{ orden: 2, cantidad: '1' }] });
     expect(r.notaCredito).toBe('BC01-00000002');
     expect(await stock('CAB-001')).toBe('10');
+  });
+
+  // El descuento global solo rebaja lo gravado: antes se repartía también sobre lo exonerado y
+  // se devolvía de menos por esa línea y de más por la gravada.
+  it('con descuento y una línea exonerada: el descuento solo se reparte entre las gravadas', async () => {
+    await db.query(`INSERT INTO empresa_exoneraciones (empresa_id, exoneracion_codigo) VALUES ($1, 'TRANSPORTE_PASAJEROS')`, [f.empresaId]);
+    const id = await venta({
+      descuentoGlobal: '35.40', // 10 % de la tarima
+      items: [item('354.00', '1'), item('100.00', '1', { codigo: 'SRV-1', descripcion: 'Traslado', unidad: 'ZZ', afectacion: Afectacion.EXONERADO })],
+    });
+    expect((await devolver(id, { items: [{ orden: 2, cantidad: '1' }] })).total).toBe('100.00');
+    expect((await devolver(id, { items: [{ orden: 1, cantidad: '1' }] })).total).toBe('318.60');
+  });
+
+  // Antes el reembolso se revisaba DESPUÉS de emitir: la nota quedaba emitida y sin devolución.
+  it('un reembolso inválido se rechaza antes de emitir la nota de crédito', async () => {
+    const id = await venta();
+    await expect(devolver(id, { reembolso: { medio: 'YAPE', monto: '400.00' } })).rejects.toThrow(/no pasar de la nota/);
+    await expect(devolver(id, { reembolso: { medio: 'YAPE', monto: 'abc' } })).rejects.toThrow(/número válido/);
+    await expect(devolver(id, { reembolso: { medio: 'YAPE', cuentaId: '00000000-0000-0000-0000-000000000000' } })).rejects.toThrow(/cuenta/);
+    const nc = await db.query(`SELECT count(*)::int AS n FROM comprobantes WHERE empresa_id = $1 AND tipo_comprobante = '07'`, [f.empresaId]);
+    expect(nc.rows[0].n).toBe(0);
+    expect((await devolver(id)).notaCredito).toBe('BC01-00000001');
+  });
+
+  // Una nota de devolución emitida aparte ya regresó el stock: devolver aquí lo contaba dos veces.
+  it('si ya hay una nota de crédito de devolución emitida aparte, no deja devolver otra vez', async () => {
+    const id = await venta();
+    const nc = await emitirComprobante(db, {
+      empresaId: f.empresaId, canalId: f.canalManual,
+      solicitud: {
+        ...solicitudBoleta({ fechaEmision: hoy, items: [item('354.00', '1')] }),
+        tipo: TipoComprobante.NOTA_CREDITO, serie: 'BC01',
+        notaCredito: { referencia: { tipo: TipoComprobante.BOLETA, serie: 'B001', numero: 1 }, motivoCodigo: '07', motivoDescripcion: 'Devolución' },
+      },
+    });
+    if (nc.resultado === 'ERROR_VALIDACION') throw new Error(nc.errores.join());
+    await procesarCola(db, s);
+    await expect(devolver(id)).rejects.toThrow(/BC01-00000001 de devolución emitida aparte/);
   });
 
   it('venta rechazada por SUNAT: su stock se revierte (antes quedaba descontado)', async () => {
