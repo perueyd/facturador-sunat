@@ -60,7 +60,7 @@ export function registrarInventario(app: Hono<any>, { d, conEmpresa, sinModulo, 
         ...(typeof b.codigoBarras === 'string' && b.codigoBarras.trim() ? { codigoBarras: texto(b.codigoBarras, 40) } : {}),
         // Vacía = se quita la categoría; si no viene, se conserva la que tenía.
         ...(typeof b.categoria === 'string' ? { categoria: texto(b.categoria, 60) } : {}),
-      });
+      }, s.usuarioId);
     } catch (e) {
       return negocio(c, e);
     }

@@ -53,6 +53,12 @@ export async function margenSemanal(db: Db, empresaId: string, fecha = ahoraLima
   let costo = new Decimal(0);
   let itemsSinCosto = 0;
   for (const f of r.rows) {
+    // Nota de débito (interés, flete, penalidad): suma a la venta, pero no es un producto
+    // vendido; antes salía como «ítem sin costo» y pedía un costo que no existe.
+    if (f.tipo === '08') {
+      ventas = ventas.plus(dec(f.valor_venta as string));
+      continue;
+    }
     const esNota = f.tipo === '07';
     const signo = esNota ? -1 : 1;
     const valor = dec(f.valor_venta as string).times(signo);
@@ -93,7 +99,12 @@ export async function margenSemanal(db: Db, empresaId: string, fecha = ahoraLima
 
 /** Fija la meta de margen semanal desde una fecha (las semanas anteriores conservan su meta). */
 export async function fijarMetaMargen(db: Db, empresaId: string, monto: string, desde = ahoraLima().fecha): Promise<void> {
-  const valor = dec(monto);
+  let valor;
+  try {
+    valor = dec(monto);
+  } catch {
+    throw new ErrorInventario('La meta no es un número válido: escríbela con punto decimal, por ejemplo 1500.00.');
+  }
   if (valor.lte(0)) throw new ErrorInventario('La meta debe ser mayor que cero.');
   if (!esFecha(desde)) throw new ErrorInventario('Fecha inválida (AAAA-MM-DD).');
   await db.query(

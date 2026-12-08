@@ -89,6 +89,8 @@ describe.skipIf(!URL_PRUEBAS)('comprobantes antiguos', () => {
     const r = await subir('descarga.zip', zip);
     expect(r.map((x) => [x.comprobante, x.resultado])).toEqual([['Factura E001-00000030', 'GUARDADO'], ['Factura E001-00000031', 'GUARDADO']]);
     expect((await listarAntiguos(db, f.empresaId, { buscar: 'E001-3' })).length).toBe(2);
+    // Como se ve en el papel, con ceros: antes no encontraba nada.
+    expect((await listarAntiguos(db, f.empresaId, { buscar: 'E001-00000030' })).map((x) => x.comprobante)).toEqual(['E001-00000030']);
     expect(await listarAntiguos(db, f.empresaId, { buscar: '%' })).toEqual([]);
   });
 

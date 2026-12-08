@@ -110,9 +110,14 @@ describe.skipIf(!URL_PRUEBAS)('inventario', () => {
     await registrarCompra(db, f.empresaId, compra({ igv: '81.00', total: '531.00', items: [{ sku: 'TAR-001', descripcion: 'Tarima', cantidad: '3', costoUnitario: '150.00' }] }));
     await emitir(solicitudBoleta({ fechaEmision: hoy, items: [item('354.00', '1')] }));
     expect((await alertaStock())?.severidad).toBe('AMARILLO');
+    // Amarilla de hace 10 días: al pasar a roja cuenta como nueva para el correo de avisos
+    // (que mira las rojas de los últimos 7 días); antes conservaba su fecha y no se avisaba.
+    await db.query(`UPDATE alertas SET creado_en = now() - interval '10 days' WHERE empresa_id = $1 AND tipo = 'STOCK_BAJO'`, [f.empresaId]);
     await emitir(solicitudBoleta({ fechaEmision: hoy, items: [item('354.00', '3')] }));
     expect(await stock()).toBe('-1');
     expect(await alertaStock()).toMatchObject({ severidad: 'ROJO', mensaje: expect.stringMatching(/stock negativo/) });
+    const reciente = await db.query(`SELECT creado_en > now() - interval '1 hour' AS nueva FROM alertas WHERE empresa_id = $1 AND tipo = 'STOCK_BAJO' AND resuelta_en IS NULL`, [f.empresaId]);
+    expect(reciente.rows[0].nueva).toBe(true);
     await ajustarStock(db, f.empresaId, 'TAR-001', '5', 'conteo físico');
     expect(await alertaStock()).toBeUndefined();
   });
@@ -178,6 +183,29 @@ describe.skipIf(!URL_PRUEBAS)('inventario', () => {
     await emitir(solicitudBoleta({ fechaEmision: hoy, items: [item('354.00', '1')], descuentoGlobal: '59.00' })); // −50.00 sin IGV
     expect(await margenSemanal(db, f.empresaId, hoy)).toMatchObject({ ventas: '600.00', costo: '300.00', margen: '250.00' });
     expect(new Date(`${m.desde}T00:00:00Z`).getUTCDay()).toBe(1); // lunes
+  });
+
+  // Un precio mal escrito daba un error interno (500) en vez de explicar qué corregir.
+  it('precio o meta mal escritos: mensaje claro; guardar un producto queda en la auditoría', async () => {
+    await expect(guardarProducto(db, f.empresaId, { sku: 'X-1', nombre: 'X', precio: '1,50' })).rejects.toThrow(/El precio no es un número válido/);
+    await expect(guardarProducto(db, f.empresaId, { sku: 'X-1', nombre: 'X', precio: '10', stockMinimo: 'dos' })).rejects.toThrow(/stock mínimo no es un número/);
+    await expect(fijarMetaMargen(db, f.empresaId, 'S/ 3000', hoy)).rejects.toThrow(/meta no es un número válido/);
+    const u = (await db.query(`INSERT INTO usuarios (email, nombre, password_hash) VALUES ($1, 'Dueño', 'x') RETURNING id`, [`prod${Date.now()}@prueba.pe`])).rows[0].id as string;
+    await guardarProducto(db, f.empresaId, { sku: 'tar-001', nombre: 'Tarima 2 plazas', precio: '370.00' }, u);
+    const a = await db.query(`SELECT usuario_id, despues FROM auditoria WHERE empresa_id = $1 AND accion = 'GUARDAR_PRODUCTO' ORDER BY id DESC LIMIT 1`, [f.empresaId]);
+    expect(a.rows[0]).toMatchObject({ usuario_id: u, despues: { sku: 'TAR-001', precio: '370' } });
+  });
+
+  // La nota de débito (interés, flete) suma a la venta pero no es un producto sin costo.
+  it('margen: una nota de débito suma a las ventas y no cuenta como ítem sin costo', async () => {
+    await registrarCompra(db, f.empresaId, compra()); // costo 150
+    await emitir(solicitudBoleta({ fechaEmision: hoy, items: [item('354.00', '1')] }));
+    await emitir({
+      ...solicitudBoleta({ fechaEmision: hoy, items: [item('11.80', '1', { codigo: 'FLETE', descripcion: 'Flete' })] }), tipo: TipoComprobante.NOTA_DEBITO, serie: 'BD01',
+      notaDebito: { referencia: { tipo: TipoComprobante.BOLETA, serie: 'B001', numero: 1 }, motivoCodigo: '03', motivoDescripcion: 'Flete' },
+    });
+    const m = await margenSemanal(db, f.empresaId, hoy);
+    expect(m).toMatchObject({ ventas: '310.00', costo: '150.00', sinCosto: { items: 0, ventas: '0.00' } });
   });
 
   it('historial del cliente: comprobantes, total comprado y saldo', async () => {

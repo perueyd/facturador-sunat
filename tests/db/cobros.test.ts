@@ -150,6 +150,12 @@ describe.skipIf(!URL_PRUEBAS)('cobros', () => {
     expect(a.rows[1].mensaje).toMatch(/cuota 2 de F001-00000001 .* faltan S\/ 300\.00/);
     await revisarVencimientos(db, sumarDias(vence2, 2));
     expect((await db.query(`SELECT count(*)::int AS n FROM alertas WHERE empresa_id = $1`, [f.empresaId])).rows[0].n).toBe(2); // sin duplicar
+    // Antes el «por vencer» seguía abierto junto al «venció», y los dos quedaban para siempre
+    // aunque el cliente pagara.
+    const abiertas = async () => (await db.query(`SELECT tipo FROM alertas WHERE empresa_id = $1 AND resuelta_en IS NULL ORDER BY id`, [f.empresaId])).rows.map((x) => x.tipo);
+    expect(await abiertas()).toEqual(['CUOTA_VENCIDA']);
+    await pagar(id, { monto: '300.00', fecha: hoyLima });
+    expect(await abiertas()).toEqual([]);
   });
 
   it('resumen del día: ventas, cobros por medio y por cobrar', async () => {
@@ -162,6 +168,12 @@ describe.skipIf(!URL_PRUEBAS)('cobros', () => {
     expect(r.cobros).toEqual({ total: '300.00', porMedio: { EFECTIVO: '100.00', YAPE: '200.00' } });
     expect(r.porCobrar).toEqual({ comprobantes: 1, saldo: '50.00', cuotasVencidas: 0 });
     expect(r.sunat.pendientes).toBe(2);
+    // Una nota de débito suma al monto, pero no es una venta más (como en Estadísticas).
+    await emitir({
+      ...solicitudBoleta({ fechaEmision: hoy, items: [item('5.00', '1', { descripcion: 'Interés' })] }), tipo: TipoComprobante.NOTA_DEBITO, serie: 'BD01',
+      notaDebito: { referencia: { tipo: TipoComprobante.BOLETA, serie: 'B001', numero: 1 }, motivoCodigo: '01', motivoDescripcion: 'Interés' },
+    });
+    expect((await resumenDelDia(db, f.empresaId, hoy)).ventas).toMatchObject({ cantidad: 2, total: '355.00' });
   });
 
   describe('API', () => {

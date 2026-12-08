@@ -105,6 +105,14 @@ export async function recalcularCobro(tx: Tx, comprobanteId: string): Promise<Es
     const cubierto = Decimal.min(monto, disponible);
     disponible = disponible.minus(cubierto);
     await tx.query(`UPDATE comprobante_cuotas SET monto_pagado = $2, pagada = $3 WHERE id = $1`, [q.id, cubierto.toFixed(2), cubierto.eq(monto)]);
+    // Cuota cubierta: sus avisos («vence», «venció») se cierran solos; antes quedaban abiertos
+    // para siempre en el panel aunque el cliente ya hubiera pagado.
+    if (cubierto.eq(monto)) {
+      await tx.query(
+        `UPDATE alertas SET resuelta_en = now() WHERE entidad = 'comprobante_cuotas' AND entidad_id = $1 AND tipo IN ('CUOTA_VENCIDA', 'CUOTA_POR_VENCER') AND resuelta_en IS NULL`,
+        [q.id],
+      );
+    }
   }
   return cobro;
 }
@@ -214,6 +222,13 @@ export async function revisarVencimientos(db: Db, hoy = ahoraLima().fecha): Prom
   for (const q of r.rows) {
     const pendiente = dec(q.monto as string).minus(dec(q.monto_pagado as string)).toFixed(2);
     const nombre = idComprobanteLegible(q.serie, Number(q.numero));
+    // Ya venció: el aviso de «por vencer» sobra.
+    if (q.vencida) {
+      await db.query(
+        `UPDATE alertas SET resuelta_en = now() WHERE entidad = 'comprobante_cuotas' AND entidad_id = $1 AND tipo = 'CUOTA_POR_VENCER' AND resuelta_en IS NULL`,
+        [q.id],
+      );
+    }
     await crearAlerta(db, {
       empresaId: q.empresa_id,
       tipo: q.vencida ? 'CUOTA_VENCIDA' : 'CUOTA_POR_VENCER',

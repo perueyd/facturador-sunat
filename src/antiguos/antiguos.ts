@@ -264,7 +264,8 @@ export async function listarAntiguos(db: Db, empresaId: string, opciones: { busc
        FROM comprobantes_antiguos
       WHERE empresa_id = $1
         AND ($2::int IS NULL OR extract(year FROM fecha_emision) = $2)
-        AND ($3::text IS NULL OR serie || '-' || numero ILIKE '%' || $3 || '%' OR cliente_doc ILIKE '%' || $3 || '%'
+        AND ($3::text IS NULL OR serie || '-' || numero ILIKE '%' || $3 || '%' OR serie || '-' || lpad(numero::text, 8, '0') ILIKE '%' || $3 || '%'
+             OR cliente_doc ILIKE '%' || $3 || '%'
              OR cliente_nombre ILIKE '%' || $3 || '%')
       ORDER BY fecha_emision DESC, serie, numero DESC
       LIMIT 200`,
