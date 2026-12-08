@@ -14,7 +14,10 @@ on:
 
 jobs:
   pruebas:
-    runs-on: ubuntu-latest
+    # Fijo en 24.04: con ubuntu-latest (26.04, desde fines de nov-2026) el pdftotext nuevo pega
+    # palabras en negrita («IMPORTETOTAL») y parte la marca de agua en líneas, y las pruebas de
+    # los PDF fallaban sin que el PDF hubiera cambiado. Es el mismo poppler (24.02) que en local.
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:16
