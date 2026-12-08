@@ -66,7 +66,7 @@ export function registrarPlataforma(app: Hono<any>, { d, conSesion, texto, frena
     if (s instanceof Response) return s;
     const empresaId = await empresaDeRuta(c);
     if (!empresaId) return d.error(c, 404, 'NO_ENCONTRADO', 'Empresa no encontrada.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     try {
       const r = await registrarPagoPlan(d.db, {
         empresaId, usuarioId: s.usuarioId, periodo: texto(b.periodo, 10) as 'MENSUAL' | 'ANUAL', medio: texto(b.medio, 60),
@@ -85,7 +85,7 @@ export function registrarPlataforma(app: Hono<any>, { d, conSesion, texto, frena
     if (s instanceof Response) return s;
     const empresaId = await empresaDeRuta(c);
     if (!empresaId) return d.error(c, 404, 'NO_ENCONTRADO', 'Empresa no encontrada.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     try {
       await cambiarSuscripcion(d.db, {
         empresaId, usuarioId: s.usuarioId, motivo: texto(b.motivo, 300),
@@ -105,7 +105,7 @@ export function registrarPlataforma(app: Hono<any>, { d, conSesion, texto, frena
     if (s instanceof Response) return s;
     const empresaId = await empresaDeRuta(c);
     if (!empresaId) return d.error(c, 404, 'NO_ENCONTRADO', 'Empresa no encontrada.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     return invitarDueno(c, empresaId, b, s.usuarioId);
   });
 
@@ -113,7 +113,7 @@ export function registrarPlataforma(app: Hono<any>, { d, conSesion, texto, frena
   app.post('/panel/api/plataforma/planes/:codigo', async (c) => {
     const s = await conPlataforma(c);
     if (s instanceof Response) return s;
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const monto = (v: unknown) => (typeof v === 'string' && /^\d{1,8}(\.\d{1,2})?$/.test(v) ? v : undefined);
     const entero = (v: unknown) => (v === null || v === '' ? null : typeof v === 'string' && /^[1-9]\d{0,6}$/.test(v) ? Number(v) : undefined);
     const mensual = monto(b.mensual);
@@ -176,7 +176,7 @@ export function registrarPlataforma(app: Hono<any>, { d, conSesion, texto, frena
     const puede = await aliadoPuedeInvitar(d.db, s.usuarioId, empresaId);
     if (puede === 'NO_ES_SUYA') return d.error(c, 404, 'NO_ENCONTRADO', 'Empresa no encontrada.');
     if (puede === 'YA_TIENE_DUENO') return d.error(c, 409, 'YA_TIENE_DUENO', 'Ese negocio ya tiene su dueño activo: él invita a su gente desde su panel.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     if (texto(b.email, 200).trim().toLowerCase() === s.email.toLowerCase()) return d.error(c, 422, 'DATOS_INVALIDOS', 'Invita al dueño del negocio, no a ti.');
     return invitarDueno(c, empresaId, b, s.usuarioId);
   });
@@ -185,7 +185,7 @@ export function registrarPlataforma(app: Hono<any>, { d, conSesion, texto, frena
   app.post('/panel/api/plataforma/aliados', async (c) => {
     const s = await conPlataforma(c);
     if (s instanceof Response) return s;
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     try {
       return c.json({ ok: true, ...(await nombrarAliado(d.db, { email: texto(b.email, 200), comision: texto(b.comision, 6), porUsuario: s.usuarioId })) });
     } catch (e) {
@@ -197,7 +197,7 @@ export function registrarPlataforma(app: Hono<any>, { d, conSesion, texto, frena
     const s = await conPlataforma(c);
     if (s instanceof Response) return s;
     const aliadoId = c.req.param('aliadoId');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     try {
       return UUID.test(aliadoId) && (await desactivarAliado(d.db, { aliadoId, motivo: texto(b.motivo, 300), porUsuario: s.usuarioId }))
         ? c.json({ ok: true }) : d.error(c, 404, 'NO_ENCONTRADO', 'Aliado no encontrado o ya desactivado.');
@@ -211,7 +211,7 @@ export function registrarPlataforma(app: Hono<any>, { d, conSesion, texto, frena
     if (s instanceof Response) return s;
     const aliadoId = c.req.param('aliadoId');
     if (!UUID.test(aliadoId)) return d.error(c, 404, 'NO_ENCONTRADO', 'Aliado no encontrado.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     try {
       return c.json({ ok: true, ...(await pagarAliado(d.db, {
         aliadoId, monto: texto(b.monto, 12), medio: texto(b.medio, 60), porUsuario: s.usuarioId, ...(texto(b.referencia, 120) ? { referencia: texto(b.referencia, 120) } : {}),
@@ -227,7 +227,7 @@ export function registrarPlataforma(app: Hono<any>, { d, conSesion, texto, frena
     if (s instanceof Response) return s;
     const empresaId = await empresaDeRuta(c);
     if (!empresaId) return d.error(c, 404, 'NO_ENCONTRADO', 'Empresa no encontrada.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const aliadoId = texto(b.aliadoId, 36);
     if (aliadoId && !UUID.test(aliadoId)) return d.error(c, 404, 'NO_ENCONTRADO', 'Aliado no encontrado.');
     try {
@@ -245,7 +245,7 @@ export function registrarPlataforma(app: Hono<any>, { d, conSesion, texto, frena
     const ip = d.ipCliente(c);
     // Cada reporte cuenta: frena a quien quiera llenar el correo del administrador.
     if (d.fallos.excedido(ip) || !d.fallos.contar(ip)) return frenado(c);
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const tipo = texto(b.tipo, 20) === 'SUGERENCIA' ? 'SUGERENCIA' : 'PROBLEMA';
     const mensaje = texto(b.mensaje, 2000).trim();
     if (mensaje.length < 5) return d.error(c, 422, 'DATOS_INVALIDOS', 'Cuéntanos un poco más (mínimo 5 letras).');

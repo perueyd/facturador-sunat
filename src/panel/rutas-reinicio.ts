@@ -27,7 +27,7 @@ export function registrarReinicio(app: Hono<any>, { d, conEmpresa, frenado }: Co
     if (s.empresa.rol !== 'DUENO') return d.error(c, 403, 'SIN_PERMISO', SOLO_DUENO);
     const ip = d.ipCliente(c);
     if (d.fallos.excedido(ip)) return frenado(c);
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const restaurar = typeof b.restaurar === 'string' ? b.restaurar : '';
     if (restaurar && !UUID.test(restaurar)) return d.error(c, 422, 'DATOS_INVALIDOS', 'Esa copia no existe.');
     const palabra = restaurar ? 'RESTAURAR' : 'REINICIAR';

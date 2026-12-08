@@ -42,7 +42,7 @@ export function registrarRutasContingencia(app: Hono<any>, { d, conEmpresa, cana
     const s = await conEmpresa(c);
     if (s instanceof Response) return s;
     if (!ROLES_COMPRAS.includes(s.empresa.rol)) return d.error(c, 403, 'SIN_PERMISO', 'Solo el dueño, un administrador o el contador preparan el archivo para SUNAT.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     if (!esFecha(b.fecha)) return d.error(c, 422, 'DATOS_INVALIDOS', 'Indica la fecha de las ventas.');
     try {
       const r = await generarInforme(d.db, d.almacen, { empresaId: s.empresa.id, fecha: b.fecha, usuarioId: s.usuarioId });

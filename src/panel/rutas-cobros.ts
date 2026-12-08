@@ -21,7 +21,7 @@ export function registrarCobros(app: Hono<any>, { d, conEmpresa, deLaEmpresa, si
     if (!ROLES_EMISORES.includes(s.empresa.rol)) return d.error(c, 403, 'SIN_PERMISO', 'Tu rol no registra cobros.');
     const id = await deLaEmpresa(s.empresa.id, c.req.param('id'));
     if (!id) return d.error(c, 404, 'NO_ENCONTRADO', 'Comprobante no encontrado.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const medio = texto(b.medio, 20).toUpperCase() as MedioPago;
     if (!MEDIOS_PAGO.includes(medio)) return d.error(c, 422, 'DATOS_INVALIDOS', 'Elige el medio de pago.');
     const monto = texto(b.monto, 20);
@@ -53,7 +53,7 @@ export function registrarCobros(app: Hono<any>, { d, conEmpresa, deLaEmpresa, si
     if (!s.empresa.modulos.includes('cobros')) return sinModulo(c, 'cobros');
     if (!ROLES_CORRIGEN.includes(s.empresa.rol)) return d.error(c, 403, 'SIN_PERMISO', 'Solo el dueño o un administrador cambia las cuentas.');
     if (id !== undefined && !UUID.test(id)) return d.error(c, 404, 'NO_ENCONTRADO', 'Cuenta no encontrada.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     try {
       const cuentaId = await guardarCuenta(d.db, s.empresa.id, {
         ...(id ? { id } : {}), nombre: texto(b.nombre, 60), medio: texto(b.medio, 20).toUpperCase(),
@@ -99,7 +99,7 @@ export function registrarCobros(app: Hono<any>, { d, conEmpresa, deLaEmpresa, si
     if (s instanceof Response) return s;
     if (!s.empresa.modulos.includes('cobros')) return sinModulo(c, 'cobros');
     if (!ROLES_EMISORES.includes(s.empresa.rol)) return d.error(c, 403, 'SIN_PERMISO', 'Tu rol no registra gastos.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const hoy = ahoraLima().fecha;
     try {
       const id = await registrarGasto(d.db, s.empresa.id, {
@@ -120,7 +120,7 @@ export function registrarCobros(app: Hono<any>, { d, conEmpresa, deLaEmpresa, si
     if (!s.empresa.modulos.includes('cobros')) return sinModulo(c, 'cobros');
     if (!ROLES_CORRIGEN.includes(s.empresa.rol)) return d.error(c, 403, 'SIN_PERMISO', 'Solo el dueño o un administrador anula gastos.');
     const id = c.req.param('id');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     try {
       return UUID.test(id) && (await anularGasto(d.db, s.empresa.id, id, texto(b.motivo, 200), s.usuarioId))
         ? c.json({ ok: true }) : d.error(c, 409, 'NO_SE_PUEDE', 'Ese gasto no existe o ya estaba anulado.');
@@ -138,7 +138,7 @@ export function registrarCobros(app: Hono<any>, { d, conEmpresa, deLaEmpresa, si
     if (!ROLES_EMISORES.includes(s.empresa.rol)) return d.error(c, 403, 'SIN_PERMISO', 'Tu rol no registra gastos.');
     const id = c.req.param('id');
     if (!UUID.test(id)) return d.error(c, 404, 'NO_ENCONTRADO', 'Gasto no encontrado.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const base64 = typeof b.imagen === 'string' ? b.imagen.replace(/^data:image\/(png|jpeg);base64,/, '') : '';
     if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return d.error(c, 422, 'DATOS_INVALIDOS', 'Imagen inválida.');
     try {
@@ -187,7 +187,7 @@ export function registrarCobros(app: Hono<any>, { d, conEmpresa, deLaEmpresa, si
   app.post('/panel/api/caja/cierre', async (c) => {
     const s = await sesionCaja(c);
     if (s instanceof Response) return s;
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const fecha = texto(b.fecha, 10);
     if (!esFecha(fecha)) return d.error(c, 400, 'FECHA_INVALIDA', 'Fecha como AAAA-MM-DD.');
     const mapa = (v: unknown) => {

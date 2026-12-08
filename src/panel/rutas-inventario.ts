@@ -25,7 +25,9 @@ export function registrarInventario(app: Hono<any>, { d, conEmpresa, sinModulo, 
     const s = await conEmpresa(c);
     if (s instanceof Response) return s;
     if (!s.empresa.modulos.includes('productos')) return sinModulo(c, 'productos');
-    return c.json({ stock: await listarStock(d.db, s.empresa.id) });
+    const stock = await listarStock(d.db, s.empresa.id);
+    // El costo solo lo ven quienes ven compras (como en el Kardex y la exportación).
+    return c.json({ stock: ROLES_COMPRAS.includes(s.empresa.rol) ? stock : stock.map((x) => ({ ...x, costoPromedio: null })) });
   });
 
   // Productos desde un Excel guardado como CSV.
@@ -34,7 +36,7 @@ export function registrarInventario(app: Hono<any>, { d, conEmpresa, sinModulo, 
     if (s instanceof Response) return s;
     if (!s.empresa.modulos.includes('productos')) return sinModulo(c, 'productos');
     if (!ROLES_CORRIGEN.includes(s.empresa.rol)) return d.error(c, 403, 'SIN_PERMISO', 'Solo el dueño o un administrador importa productos.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     try {
       if (typeof b.csv !== 'string' || !b.csv) return d.error(c, 422, 'DATOS_INVALIDOS', 'Elige el archivo CSV con tus productos.');
       const { productos, errores } = leerCatalogo(b.csv);
@@ -50,7 +52,7 @@ export function registrarInventario(app: Hono<any>, { d, conEmpresa, sinModulo, 
     if (s instanceof Response) return s;
     if (!s.empresa.modulos.includes('productos')) return sinModulo(c, 'productos');
     if (!ROLES_CORRIGEN.includes(s.empresa.rol)) return d.error(c, 403, 'SIN_PERMISO', 'Solo el dueño o un administrador crea productos.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     try {
       await guardarProducto(d.db, s.empresa.id, {
         sku: texto(b.sku, 40), nombre: texto(b.nombre, 250), precio: texto(b.precio, 20) || '0',
@@ -71,7 +73,7 @@ export function registrarInventario(app: Hono<any>, { d, conEmpresa, sinModulo, 
     if (s instanceof Response) return s;
     if (!s.empresa.modulos.includes('productos')) return sinModulo(c, 'productos');
     if (!ROLES_CORRIGEN.includes(s.empresa.rol)) return d.error(c, 403, 'SIN_PERMISO', 'Solo el dueño o un administrador ajusta el stock.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const cantidad = texto(b.cantidad, 20);
     if (!/^-?\d+(\.\d+)?$/.test(cantidad)) return d.error(c, 422, 'DATOS_INVALIDOS', 'Cantidad inválida: usa + para entrada y - para salida, por ejemplo -1.');
     try {
@@ -131,7 +133,7 @@ export function registrarInventario(app: Hono<any>, { d, conEmpresa, sinModulo, 
     const s = await conInventario(c);
     if (s instanceof Response) return s;
     if (!ROLES_CORRIGEN.includes(s.empresa.rol)) return d.error(c, 403, 'SIN_PERMISO', 'Solo el dueño o un administrador.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const n = dias(b.dias);
     if (n === undefined) return d.error(c, 422, 'DATOS_INVALIDOS', 'Días de entrega: un número de 0 a 365.');
     return (await guardarDiasEntrega(d.db, s.empresa.id, texto(b.ruc, 11), n))
@@ -143,7 +145,7 @@ export function registrarInventario(app: Hono<any>, { d, conEmpresa, sinModulo, 
     const s = await conInventario(c);
     if (s instanceof Response) return s;
     if (!ROLES_CORRIGEN.includes(s.empresa.rol)) return d.error(c, 403, 'SIN_PERMISO', 'Solo el dueño o un administrador.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const ruc = texto(b.ruc, 11) || null;
     const n = texto(b.dias, 3) ? dias(b.dias) : null;
     if (n === undefined) return d.error(c, 422, 'DATOS_INVALIDOS', 'Días de entrega: un número de 0 a 365 (o vacío).');
@@ -158,7 +160,7 @@ export function registrarInventario(app: Hono<any>, { d, conEmpresa, sinModulo, 
     if (s instanceof Response) return s;
     if (!s.empresa.modulos.includes('compras')) return sinModulo(c, 'compras');
     if (!ROLES_COMPRAS.includes(s.empresa.rol)) return d.error(c, 403, 'SIN_PERMISO', 'Tu rol no registra compras.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const prov = (typeof b.proveedor === 'object' && b.proveedor ? b.proveedor : {}) as Record<string, unknown>;
     const items = (Array.isArray(b.items) ? b.items : []).slice(0, 100).map((x: Record<string, unknown>) => ({
       ...(texto(x?.sku, 40) ? { sku: texto(x.sku, 40) } : {}),
@@ -185,6 +187,7 @@ export function registrarInventario(app: Hono<any>, { d, conEmpresa, sinModulo, 
     const s = await conEmpresa(c);
     if (s instanceof Response) return s;
     if (!s.empresa.modulos.includes('compras')) return sinModulo(c, 'compras');
+    if (!ROLES_COMPRAS.includes(s.empresa.rol)) return d.error(c, 403, 'SIN_PERMISO', 'Tu rol no ve las compras ni sus costos.');
     const r = await d.db.query(
       `SELECT c.fecha_emision::text AS fecha, c.serie, c.numero, p.razon_social AS proveedor, c.igv::text AS igv, c.total::text AS total, c.vence::text AS vence
          FROM compras c JOIN proveedores p ON p.id = c.proveedor_id
@@ -211,7 +214,7 @@ export function registrarInventario(app: Hono<any>, { d, conEmpresa, sinModulo, 
     if (s instanceof Response) return s;
     const id = c.req.param('id');
     if (!UUID.test(id)) return d.error(c, 404, 'NO_ENCONTRADO', 'Compra no encontrada.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const hoy = ahoraLima().fecha;
     try {
       const r = await pagarCompra(d.db, s.empresa.id, id, {
@@ -231,7 +234,7 @@ export function registrarInventario(app: Hono<any>, { d, conEmpresa, sinModulo, 
     if (s instanceof Response) return s;
     if (!ROLES_CORRIGEN.includes(s.empresa.rol)) return d.error(c, 403, 'SIN_PERMISO', 'Solo el dueño o un administrador anula pagos.');
     const id = c.req.param('id');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     try {
       return UUID.test(id) && (await anularPagoCompra(d.db, s.empresa.id, id, texto(b.motivo, 200), s.usuarioId))
         ? c.json({ ok: true }) : d.error(c, 409, 'NO_SE_PUEDE', 'Ese pago no existe o ya estaba anulado.');

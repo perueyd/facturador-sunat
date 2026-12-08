@@ -36,7 +36,7 @@ export function registrarVentas(app: Hono<any>, { d, conEmpresa, deLaEmpresa, si
   app.post('/panel/api/cotizaciones', async (c) => {
     const s = await sesionCotizar(c);
     if (s instanceof Response) return s;
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const cli = (b.cliente && typeof b.cliente === 'object' ? b.cliente : {}) as Record<string, unknown>;
     const items = Array.isArray(b.items) ? b.items.slice(0, 101) : [];
     try {
@@ -76,7 +76,7 @@ export function registrarVentas(app: Hono<any>, { d, conEmpresa, deLaEmpresa, si
     const s = await sesionCotizar(c);
     if (s instanceof Response) return s;
     const id = c.req.param('id');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const comprobante = typeof b.comprobanteId === 'string' ? b.comprobanteId : '';
     return UUID.test(id) && UUID.test(comprobante) && (await marcarConvertida(d.db, s.empresa.id, id, comprobante, s.usuarioId))
       ? c.json({ ok: true }) : d.error(c, 409, 'NO_SE_PUEDE', 'La cotización ya no está vigente o el comprobante no es de esta empresa.');
@@ -133,7 +133,7 @@ export function registrarVentas(app: Hono<any>, { d, conEmpresa, deLaEmpresa, si
     const s = await conEmpresa(c);
     if (s instanceof Response) return s;
     if (!ROLES_EMISORES.includes(s.empresa.rol)) return d.error(c, 403, 'SIN_PERMISO', 'Tu rol no cambia datos de clientes.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const texto = typeof b.celular === 'string' ? b.celular.trim() : '';
     const celular = texto ? normalizarCelular(texto) : null;
     if (celular === undefined) return d.error(c, 422, 'DATOS_INVALIDOS', 'Celular inválido: 9 dígitos que empiezan con 9 (ej. 987 654 321), o con + y el código si es de otro país.');
@@ -212,10 +212,15 @@ export function registrarVentas(app: Hono<any>, { d, conEmpresa, deLaEmpresa, si
     );
     const TIPOS: Record<string, string> = { '01': 'Factura', '03': 'Boleta', '07': 'Nota de crédito', '08': 'Nota de débito' };
     const filas = [
-      ...r.rows.map((x) => [
-        x.fecha, TIPOS[x.tipo_comprobante] ?? x.tipo_comprobante, idComprobanteLegible(x.serie, Number(x.numero)), x.cliente_numero_doc,
-        x.cliente_nombre, x.base, x.igv, x.total, x.estado, x.pago, x.canal,
-      ]),
+      // La nota de crédito RESTA (como las subidas de SUNAT, más abajo): positiva, el contador
+      // sumaba la venta y su anulación como dos ventas.
+      ...r.rows.map((x) => {
+        const menos = (v: string) => (x.tipo_comprobante === '07' ? `-${v}` : v);
+        return [
+          x.fecha, TIPOS[x.tipo_comprobante] ?? x.tipo_comprobante, idComprobanteLegible(x.serie, Number(x.numero)), x.cliente_numero_doc,
+          x.cliente_nombre, menos(x.base), menos(x.igv), menos(x.total), x.estado, x.pago, x.canal,
+        ];
+      }),
       ...impresas.rows.map((x) => [
         x.fecha, `${TIPOS[x.tipo]} impresa (contingencia)`, `${x.serie}-${x.numero}`, x.cliente_doc, x.cliente_nombre, x.base, x.igv, x.total,
         'IMPRESA: informar con archivo RF', 'PAGADO', x.canal,
@@ -237,7 +242,7 @@ export function registrarVentas(app: Hono<any>, { d, conEmpresa, deLaEmpresa, si
     if (!ROLES_CORRIGEN.includes(s.empresa.rol)) return d.error(c, 403, 'SIN_PERMISO', 'Solo el dueño o un administrador emite notas de crédito.');
     const id = await deLaEmpresa(s.empresa.id, c.req.param('id'));
     if (!id) return d.error(c, 404, 'NO_ENCONTRADO', 'Comprobante no encontrado.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const lineas = await d.db.query(
       `SELECT i.orden, (i.cantidad - coalesce((SELECT sum(di.cantidad) FROM devolucion_items di JOIN devoluciones dv ON dv.id = di.devolucion_id
                 JOIN comprobantes nc ON nc.id = dv.nota_credito_id WHERE dv.comprobante_origen_id = i.comprobante_id AND di.item_orden = i.orden
@@ -274,7 +279,7 @@ export function registrarVentas(app: Hono<any>, { d, conEmpresa, deLaEmpresa, si
     if (!ROLES_CORRIGEN.includes(s.empresa.rol)) return d.error(c, 403, 'SIN_PERMISO', 'Solo el dueño o un administrador emite notas de débito.');
     const id = await deLaEmpresa(s.empresa.id, c.req.param('id'));
     if (!id) return d.error(c, 404, 'NO_ENCONTRADO', 'Comprobante no encontrado.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     if (typeof b.pedido !== 'string' || !PEDIDO_PANEL.test(b.pedido)) return d.error(c, 422, 'DATOS_INVALIDOS', 'Falta el número interno del formulario. Recarga la página.');
     const o = (await d.db.query(
       `SELECT c.tipo_comprobante, c.serie, c.numero, k.id AS canal, k.activo
@@ -307,7 +312,7 @@ export function registrarVentas(app: Hono<any>, { d, conEmpresa, deLaEmpresa, si
     if (!ROLES_CORRIGEN.includes(s.empresa.rol)) return d.error(c, 403, 'SIN_PERMISO', 'Solo el dueño o un administrador anula comprobantes.');
     const id = await deLaEmpresa(s.empresa.id, c.req.param('id'));
     if (!id) return d.error(c, 404, 'NO_ENCONTRADO', 'Comprobante no encontrado.');
-    const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     const r = await solicitarAnulacion(d.db, { empresaId: s.empresa.id, comprobanteId: id, motivo: texto(b.motivo, 200), usuarioId: s.usuarioId });
     if (r.resultado === 'ERROR') return d.error(c, 422, 'NO_SE_PUEDE_ANULAR', r.errores.join(' '));
     return c.json({ ok: true, via: r.via, documento: r.identificador });

@@ -23,6 +23,12 @@ export async function nuevoEnlace(db: Db, d: { usuarioId: string; empresaId: str
   const u = (await db.query(`SELECT totp_activo FROM usuarios WHERE id = $1`, [d.usuarioId])).rows[0];
   if (!u) throw new ErrorInvitacion('Usuario no encontrado.');
   if (u.totp_activo) throw new ErrorInvitacion('Ese usuario ya activó su acceso. Si olvidó su contraseña, que use "¿Olvidaste tu contraseña?".');
+  // Quien abre el enlace pone la contraseña y la app de la cuenta, y con ella entra a TODAS sus
+  // empresas. Si la persona también está en otra empresa (p. ej. recuperando su acceso), el dueño
+  // de esta no puede darle un enlace: se quedaría con su cuenta en la otra.
+  if ((await db.query(`SELECT 1 FROM usuario_empresa WHERE usuario_id = $1 AND empresa_id <> $2`, [d.usuarioId, d.empresaId])).rowCount) {
+    throw new ErrorInvitacion('Esa persona también tiene acceso a otra empresa: que recupere su acceso ella misma con "¿Olvidaste tu contraseña?".');
+  }
   const token = randomBytes(32).toString('base64url');
   const r = await enTransaccion(db, async (tx) => {
     await tx.query(`UPDATE invitaciones SET anulada_en = now() WHERE usuario_id = $1 AND usada_en IS NULL AND anulada_en IS NULL`, [d.usuarioId]);
@@ -47,6 +53,11 @@ export async function invitar(
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ErrorInvitacion('Correo inválido.');
   if (!d.nombre.trim()) throw new ErrorInvitacion('Escribe el nombre de la persona.');
   const existente = (await db.query(`SELECT id, totp_activo FROM usuarios WHERE lower(email) = $1`, [email])).rows[0];
+  // Ya está en esta empresa: invitarla otra vez le cambiaba el rol sin avisar (un dueño que se
+  // «invitaba» como vendedor se quitaba a sí mismo el control de la empresa).
+  if (existente && (await db.query(`SELECT 1 FROM usuario_empresa WHERE usuario_id = $1 AND empresa_id = $2`, [existente.id, d.empresaId])).rowCount) {
+    throw new ErrorInvitacion('Esa persona ya tiene acceso a esta empresa. Para cambiar su rol, búscala en la lista de usuarios.');
+  }
   if (existente?.totp_activo) {
     await asignarEmpresa(db, existente.id as string, d.empresaId, d.rol);
     return { existente: true };

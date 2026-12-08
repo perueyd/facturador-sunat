@@ -22,7 +22,7 @@ import { esFecha } from '../fechas.js';
 import { sumar } from '../dinero.js';
 import { ErrorPdf } from '../pdf/representacion.js';
 import { resumenDelDia } from '../reportes/resumen-dia.js';
-import { idComprobanteLegible } from '../tipos.js';
+import { TipoComprobante, idComprobanteLegible } from '../tipos.js';
 import { autenticarLlave, type ContextoLlave, type Permiso } from './llaves.js';
 import { leerToken, leerTokenCotizacion, tokenComprobante } from './enlaces.js';
 import { cargarCotizacion, pdfCotizacion } from '../cotizaciones/cotizaciones.js';
@@ -274,10 +274,13 @@ export function crearApp(dep: DependenciasApi): Hono<{ Variables: Variables }> {
 
     // Plan del cliente vencido, suspendido o en su límite del mes: no emite NUEVOS comprobantes.
     // Un pedido que ya se emitió sí se devuelve (reintentar nunca debe fallar por el plan).
+    // Las notas de crédito nunca se frenan: corregir ante SUNAT es obligación del cliente.
     const plan = await suscripcionDe(dep.db, quien.empresaId);
-    if (plan && !plan.puedeEmitir) {
+    if (plan && !plan.puedeEmitir && leido.valor.solicitud.tipo !== TipoComprobante.NOTA_CREDITO) {
+      // Mismo criterio que emitirComprobante (empresa + canal + pedido): con solo el pedido, un
+      // número ya usado en OTRO canal dejaba pasar una emisión nueva con el plan bloqueado.
       const yaEmitido = leido.valor.pedido && (await dep.db.query(
-        `SELECT 1 FROM comprobantes WHERE empresa_id = $1 AND pedido_externo_id = $2 AND estado <> 'RECHAZADO'`, [quien.empresaId, leido.valor.pedido],
+        `SELECT 1 FROM comprobantes WHERE empresa_id = $1 AND canal_id = $2 AND pedido_externo_id = $3 AND estado <> 'RECHAZADO'`, [quien.empresaId, quien.canalId, leido.valor.pedido],
       )).rowCount;
       if (!yaEmitido) return error(c, 403, 'PLAN_SIN_EMISION', plan.motivo ?? 'Tu plan no permite emitir.');
     }
@@ -326,7 +329,7 @@ export function crearApp(dep: DependenciasApi): Hono<{ Variables: Variables }> {
     if (sinPermiso) return sinPermiso;
     const id = await comprobanteDeLaLlave(c);
     if (!id) return error(c, 404, 'NO_ENCONTRADO', 'Comprobante no encontrado.');
-    const cuerpo = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const cuerpo = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as Record<string, unknown>;
     if (typeof cuerpo.monto === 'number') return error(c, 422, 'DATOS_INVALIDOS', 'Envía el monto como texto, por ejemplo "350.00".');
     const texto = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
     const medio = texto(cuerpo.medio)?.toUpperCase() as MedioPago | undefined;
@@ -418,7 +421,7 @@ export function crearApp(dep: DependenciasApi): Hono<{ Variables: Variables }> {
     if (sinPermiso) return sinPermiso;
     const id = await comprobanteDeLaLlave(c);
     if (!id) return error(c, 404, 'NO_ENCONTRADO', 'Comprobante no encontrado.');
-    const cuerpo = (await c.req.json().catch(() => ({}))) as { motivo?: unknown };
+    const cuerpo = (await c.req.json().then((b) => (b && typeof b === 'object' ? b : {}), () => ({}))) as { motivo?: unknown };
     const r = await solicitarAnulacion(dep.db, { empresaId: c.get('llave').empresaId, apiLlaveId: c.get('llave').apiLlaveId, comprobanteId: id, motivo: typeof cuerpo.motivo === 'string' ? cuerpo.motivo : '' });
     if (r.resultado === 'ERROR') return error(c, 422, 'NO_SE_PUEDE_ANULAR', r.errores[0] ?? 'No se pudo anular.', r.errores);
     return c.json({ estado: 'ANULACION_EN_PROCESO', via: r.via, documento: r.identificador }, 202);
